@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### rhwp를 넘어서는 장기 계획(제안)
+
+- [docs/long_term_plan_beyond_rhwp.md](docs/long_term_plan_beyond_rhwp.md): rhwp 대비 기능 비교, 북극성 지표 6개(실제 문서 편집 가능 비율·한/글 왕복·무손실·보기 정확도·성능·사고), rhwp와 같은 문서로 나란히 재는 벤치마크와 결정 관문 G0, `.hwp` 변환 편집 설계, 0–4단계 계획. 상태는 소유자 승인 전 제안
+
 ### 글자 칸 안의 묶음 빈칸·고정폭 빈칸
 
 - `hp:t` 안의 `<hp:nbSpace/>`(U+00A0)·`<hp:fwSpace/>`(U+2007)를 읽고 편집함(`text_patch.ts`·`viewer_decoder.ts`·`paragraph_structure.ts`). 전에는 그 글자 칸과 문단이 읽기 전용이었고 화면은 두 빈칸을 빼고 그렸음. 지우지 않은 빈칸은 원문 element 그대로, 실행 취소는 원문 표기로. 글자 모양도 글자 칸 안의 줄 바꿈·탭·빈칸을 원문 그대로 나눠 바꿈(`style_patch.ts`). 시험지 `.hwp` 5종 변환본 text 편집 62.8% → 97.7%, 글자 가중 39.1% → 99.1%, 한/글 2022 열기 5/5
