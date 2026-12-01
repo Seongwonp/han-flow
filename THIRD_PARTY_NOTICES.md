@@ -7,7 +7,7 @@ V4 공개 배포 전 production dependency 전체 inventory를 별도로 생성�
 
 ## 배포 구성요소
 
-### `@rhwp/core` 0.7.19
+### `@rhwp/core` 0.9.1
 
 - 역할: HWP 5.0 read-only parser와 fixed-page SVG renderer
 - 저작권: Copyright (c) 2025–2026 Edward Kim
@@ -16,7 +16,9 @@ V4 공개 배포 전 production dependency 전체 inventory를 별도로 생성�
 - 배포 패키지: https://www.npmjs.com/package/@rhwp/core
 
 MIT 라이선스 원문은 macOS 앱의
-`Contents/Resources/licenses/rhwp-MIT.txt`에 포함한다.
+`Contents/Resources/licenses/rhwp-MIT.txt`에 포함한다. 0.9.1 WASM에 함께 빌드된 Rust crate·PDF 코덱·글꼴 자료 등의
+제3자 고지(패키지의 `notices/`, 목록은 `THIRD_PARTY_LICENSES.md`)는 원문 그대로 `licenses/rhwp-notices/`에 포함한다
+(`verify:notices`가 `THIRD_PARTY_LICENSES.md`를 대조).
 
 ### rhwp 한컴 PUA 표시 대체 표
 
@@ -42,8 +44,9 @@ MIT 라이선스 원문은 macOS 앱의
 - 역할: HWP 쪽 글자 층과 HWPX 화면에서 기호 글꼴 사설 영역 글자(U+F020–U+F0FF, 예: U+F0E8)를 rhwp가 HWP 쪽 SVG에
   그리는 표준 Unicode 기호로 표시(`src/core/document/hancom_pua_display.ts`의 `SYMBOL_FONT_PUA_DISPLAY`, 원문·저장 bytes는
   바꾸지 않음)
-- 출처: rhwp `src/renderer/layout/paragraph_layout.rs`의 `map_pua_bullet_char` 기본 PUA 분기 48개 항목
-  (https://github.com/edwardkim/rhwp, commit `1a76570e833917d15817415a53c09ad61ab3203f`, v0.8.7. 앱이 쓰는 tag `v0.7.19`와 같은 항목)
+- 출처: rhwp `src/renderer/layout/paragraph_layout.rs`의 `map_pua_bullet_char` 기본 PUA 분기
+  (https://github.com/edwardkim/rhwp, commit `1a76570e833917d15817415a53c09ad61ab3203f`, v0.8.7의 48개 항목). 2026-12-01에 앱이 쓰는
+  `@rhwp/core` 0.9.1이 SVG에 그리는 71개 항목으로 맞춤(원 숫자 22개·U+F0FA 추가, U+F06D·U+F0A1 변경)
 - 저작권: Copyright (c) 2025–2026 Edward Kim
 - 라이선스: MIT(위 `@rhwp/core`와 같은 원문 `rhwp-MIT.txt`)
 

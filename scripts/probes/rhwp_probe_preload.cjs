@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url')
 const { performance } = require('node:perf_hooks')
 
 const RESULT_CHANNEL = 'han-flow:hwp-probe-result'
+const RHWP_VERSION = require('@rhwp/core/package.json').version
 const fileArgument = process.argv.find((argument) => argument.startsWith('--han-flow-probe-file='))
 const filePath = fileArgument?.slice('--han-flow-probe-file='.length)
 const captureArgument = process.argv.find((argument) => argument.startsWith('--han-flow-probe-capture-pages='))
@@ -165,7 +166,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     ipcRenderer.send(RESULT_CHANNEL, {
       schemaVersion: 1,
       engine: 'rhwp',
-      engineVersion: '0.7.19',
+      engineVersion: RHWP_VERSION,
       timings: { initMs, parseMs, renderMs, totalMs: performance.now() - started },
       result: {
         success: true,
@@ -189,7 +190,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     ipcRenderer.send(RESULT_CHANNEL, {
       schemaVersion: 1,
       engine: 'rhwp',
-      engineVersion: '0.7.19',
+      engineVersion: RHWP_VERSION,
       timings: { totalMs: performance.now() - started },
       result: {
         success: false,

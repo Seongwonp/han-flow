@@ -1128,10 +1128,10 @@ rhwp는 SVG를 그릴 때 기호 글꼴(Wingdings) 사설 영역 글자(U+F020�
 `map_pua_bullet_char` 표로 표준 기호로 바꾸지만(예: U+F0E8 → ➔ U+2794), 쪽 글자 위치표(`getPageTextLayout`)는 원래
 code point를 준다. 그래서 화면 글자 층에는 U+F0E8, SVG·PDF에는 ➔가 있어 선택·검색·복사 글자가 그린 기호와 달랐고
 `verify:pdf`가 사설 영역 손실로 보았다(사용자 문서 1종, 4자. PDF를 다시 그린 PNG에서 기호가 그려져 있고 PDF 글자도 ➔로
-추출됨을 확인). `parseRhwpTextLayout`(`rhwp_text_layout.ts`)이 같은 표(`SYMBOL_FONT_PUA_DISPLAY`, `@rhwp/core` 0.7.19와
-상류 `1a76570e`의 48개 항목이 같음)로 글자 층 run 글자를 바꾸므로 화면 글자·SVG·PDF가 같다. 바뀐 글자는 모두 기본 평면 한
-글자라 글자 offset·폭은 그대로다. 한컴 PUA 표(`VERIFIED_HANCOM_PUA_DISPLAY`)는 0.7.19 SVG가 그리는 것과 다를 수 있어 HWP 글자
-층에는 쓰지 않는다. HWPX 화면은 두 표를 모두 쓴다(`hancomPuaDisplayText`). 기호 글꼴 표는 글꼴 칸을 구분하지 않으므로 Symbol
+추출됨을 확인). `parseRhwpTextLayout`(`rhwp_text_layout.ts`)이 같은 표(`SYMBOL_FONT_PUA_DISPLAY`, `@rhwp/core` 0.9.1이 SVG에
+그리는 71개 항목. 0.7.19·상류 `1a76570e`는 48개)로 글자 층 run 글자를 바꾸므로 화면 글자·SVG·PDF가 같다. 바뀐 글자는 모두 code point 한
+개이고(U+F06D·U+F0FA는 보조 평면), 글자 층은 run 단위 위치·폭만 쓴다. 한컴 PUA 표(`VERIFIED_HANCOM_PUA_DISPLAY`)는 rhwp SVG 글자와
+다를 수 있어(0.9.1은 원 숫자를 원 도형 + 숫자 글자로 그림) HWP 글자 층에는 쓰지 않는다. HWPX 화면은 두 표를 모두 쓴다(`hancomPuaDisplayText`). 기호 글꼴 표는 글꼴 칸을 구분하지 않으므로 Symbol
 글꼴의 같은 code point도 같은 기호로 바뀐다(rhwp가 그리는 것과 같다). `@rhwp/core`를 올리면 상류 표와 다시 비교한다.
 
 visual state는 고정 지연 직후 바로 읽지 않는다. background decode가 끝나고 DOM measurement가

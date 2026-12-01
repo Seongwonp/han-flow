@@ -15,6 +15,11 @@ const notices = [
     packaged: resolve(resources, 'rhwp-MIT.txt')
   },
   {
+    name: 'rhwp-third-party-licenses',
+    source: resolve('node_modules/@rhwp/core/notices/THIRD_PARTY_LICENSES.md'),
+    packaged: resolve(resources, 'rhwp-notices/THIRD_PARTY_LICENSES.md')
+  },
+  {
     name: 'third-party-notices',
     source: resolve('THIRD_PARTY_NOTICES.md'),
     packaged: resolve(resources, 'THIRD_PARTY_NOTICES.md')

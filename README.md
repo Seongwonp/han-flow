@@ -495,7 +495,7 @@ HWPX 화면은 rhwp가 한/글 PDF와 대조해 의미를 확인한 한컴 PUA �
 표준 Unicode로 바꿔 그립니다(예: U+F03DA → □). 바꾼 글자는 PDF에서도 추출됩니다. 원문·편집 입력 칸·저장 bytes는 원래
 글자를 유지하고, 표에 없는 PUA는 그대로입니다. 원 숫자 ③ 자리(U+F028B)는 rhwp 표가
 근거 문서를 찾지 못해 일부러 빼 두었으므로 Han-Flow 표에도 없습니다. 기호 글꼴(Wingdings) 사설 영역 글자(U+F020–U+F0FF,
-예: U+F0E8 → ➔)는 rhwp(`@rhwp/core` 0.7.19)가 HWP 쪽 SVG에 그리는 것과 같은 표(MIT)로 HWP 쪽 글자 층(선택·검색·복사)과
+예: U+F0E8 → ➔)는 rhwp(`@rhwp/core` 0.9.1)가 HWP 쪽 SVG에 그리는 것과 같은 표(MIT)로 HWP 쪽 글자 층(선택·검색·복사)과
 HWPX 화면에 표준 기호로 보입니다.
 
 `fixture:v3-windows`는 Windows 한/글 외부 승인에 사용할 공개 original·identity·일반 문단

@@ -37,7 +37,7 @@ function parseTextRun(value: unknown): FixedPageTextRun | null {
   ) return null
   return {
     // rhwp는 SVG에 기호 글꼴 PUA 글자를 표준 기호로 바꿔 그리지만 글자 위치표는 원래 code point다. 화면에 그린 기호·PDF
-    // 글자와 맞도록 같은 표로 바꾼다(모두 기본 평면 한 글자라 글자 offset·폭은 그대로).
+    // 글자와 맞도록 같은 표로 바꾼다(run 단위 위치·폭만 쓰므로 보조 평면 기호로 바뀌어도 된다).
     text: symbolFontPuaDisplayText(run.text),
     x,
     y,

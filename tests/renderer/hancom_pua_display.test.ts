@@ -27,19 +27,21 @@ describe('한컴 PUA 기호 화면 표시 대체', () => {
   })
 
   test('기호 글꼴(Wingdings) PUA 글자는 rhwp가 SVG에 그리는 표준 기호로 바꾼다', () => {
-    // rhwp `map_pua_bullet_char` 기본 PUA 분기와 같은 48개 항목(@rhwp/core 0.7.19가 HWP 쪽 SVG에 그리는 글자).
+    // @rhwp/core 0.9.1이 HWP 쪽 SVG에 그리는 71개 항목(0.7.19의 48개 + 원 숫자 22개·U+F0FA, U+F06D·U+F0A1 변경).
     const mapped = Array.from({ length: 0xe0 }, (_, offset) => 0xf020 + offset).filter((codePoint) => hancomPuaDisplay(codePoint))
-    expect(mapped).toHaveLength(48)
+    expect(mapped).toHaveLength(71)
     expect(hancomPuaDisplayText('\uf06c 항목')).toBe('● 항목')
     expect(hancomPuaDisplayText('\uf0e8 다음')).toBe('➔ 다음')
     expect(hancomPuaDisplayText('\uf0fc\uf09f\uf0a7')).toBe('✔•▪')
+    expect(hancomPuaDisplayText('')).toBe('⓪①⑩⓿❿○')
+    expect(symbolFontPuaDisplayText('')).toBe('🔾')
     expect(symbolFontPuaDisplayText('\uf0e8\uf0b7')).toBe('➔\uf0b7')
     // 표에 없는 기호 글꼴 code point·범위 밖 BMP 사설 영역은 그대로다.
     expect(hancomPuaDisplayText('\uf0b7\uf020\uf100')).toBe('\uf0b7\uf020\uf100')
-    // 기호 글꼴 표만 쓰는 HWP 글자 층은 한컴 PUA 표를 쓰지 않는다(rhwp 0.7.19가 그리는 것과 다를 수 있다).
+    // 기호 글꼴 표만 쓰는 HWP 글자 층은 한컴 PUA 표를 쓰지 않는다(rhwp SVG 글자가 표시 글자와 다를 수 있다).
     expect(symbolFontPuaDisplayText(String.fromCodePoint(0xf03da))).toBe(String.fromCodePoint(0xf03da))
-    // 바꾼 글자는 모두 기본 평면 한 글자라 글자 offset이 그대로다.
-    for (const codePoint of mapped) expect(hancomPuaDisplayText(String.fromCodePoint(codePoint))).toHaveLength(1)
+    // 바꾼 글자는 모두 code point 한 개다(U+F06D·U+F0FA는 보조 평면).
+    for (const codePoint of mapped) expect(Array.from(hancomPuaDisplayText(String.fromCodePoint(codePoint)))).toHaveLength(1)
   })
 
   test('HWP 쪽 글자 층은 rhwp가 SVG에 그린 기호와 같은 글자를 둔다', () => {

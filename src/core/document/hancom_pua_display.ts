@@ -56,8 +56,8 @@ const VERIFIED_HANCOM_PUA_DISPLAY: ReadonlyMap<number, string> = new Map([
  *
  * 출처: rhwp `src/renderer/layout/paragraph_layout.rs`(https://github.com/edwardkim/rhwp)의 `map_pua_bullet_char`
  * 기본 PUA(U+F020–U+F0FF) 분기. Copyright (c) 2025-2026 Edward Kim, MIT License(고지는 THIRD_PARTY_NOTICES.md).
- * Han-Flow가 HWP 쪽 SVG에 쓰는 `@rhwp/core` 0.7.19(tag `v0.7.19`)와 위 commit `1a76570e`의 이 분기는 48개 항목이
- * 같다. rhwp는 HWP 쪽 SVG를 그릴 때 이 표로 글자를 바꾸므로(쪽 글자 위치표 `getPageTextLayout`은 원래 code point),
+ * Han-Flow가 HWP 쪽 SVG에 쓰는 `@rhwp/core` 0.9.1이 그리는 71개 항목과 같다(0.7.19·commit `1a76570e`의 48개에서 원 숫자
+ * ⓪–⑩·⓿–❿ 22개와 U+F0FA를 더하고 U+F06D·U+F0A1을 바꿈. 2026-12-01 U+F020–U+F0FF 전체를 0.9.1 SVG로 그려 대조). rhwp는 HWP 쪽 SVG를 그릴 때 이 표로 글자를 바꾸므로(쪽 글자 위치표 `getPageTextLayout`은 원래 code point),
  * HWP 쪽 글자 층(선택·검색·PDF와 비교하는 화면 글자)도 같은 표로 바꿔야 화면에 그린 기호와 같아진다. rhwp는 Wingdings 글꼴 표
  * (alanwood.net Wingdings 표)를 기준으로 하고 `U+F0E8`(➔)처럼 한/글 PDF로 대조한 항목이 있다. 몇 항목은 모양이 가장 가까운
  * 표준 기호로 근사했다(rhwp 주석의 "근사값": 그림자 진 원·사각형, 굵은 원, 투표 상자). 글꼴 칸(Symbol·Wingdings)을
@@ -77,7 +77,7 @@ const SYMBOL_FONT_PUA_DISPLAY: ReadonlyMap<number, string> = new Map([
   [0xf058, '✠'], // MALTESE CROSS
   [0xf059, '✡'], // STAR OF DAVID
   [0xf06c, '●'], // BLACK CIRCLE
-  [0xf06d, '●'], // BLACK CIRCLE
+  [0xf06d, '🔾'], // LOWER RIGHT SHADOWED WHITE CIRCLE
   [0xf06e, '■'], // BLACK SQUARE
   [0xf06f, '□'], // WHITE SQUARE
   [0xf070, '□'], // WHITE SQUARE
@@ -88,10 +88,32 @@ const SYMBOL_FONT_PUA_DISPLAY: ReadonlyMap<number, string> = new Map([
   [0xf075, '◆'], // BLACK DIAMOND
   [0xf076, '❖'], // BLACK DIAMOND MINUS WHITE X
   [0xf077, '⬥'], // BLACK MEDIUM DIAMOND
+  [0xf080, '⓪'], // CIRCLED DIGIT ZERO
+  [0xf081, '①'], // CIRCLED DIGIT ONE
+  [0xf082, '②'], // CIRCLED DIGIT TWO
+  [0xf083, '③'], // CIRCLED DIGIT THREE
+  [0xf084, '④'], // CIRCLED DIGIT FOUR
+  [0xf085, '⑤'], // CIRCLED DIGIT FIVE
+  [0xf086, '⑥'], // CIRCLED DIGIT SIX
+  [0xf087, '⑦'], // CIRCLED DIGIT SEVEN
+  [0xf088, '⑧'], // CIRCLED DIGIT EIGHT
+  [0xf089, '⑨'], // CIRCLED DIGIT NINE
+  [0xf08a, '⑩'], // CIRCLED NUMBER TEN
+  [0xf08b, '⓿'], // NEGATIVE CIRCLED DIGIT ZERO
+  [0xf08c, '❶'], // DINGBAT NEGATIVE CIRCLED DIGIT ONE
+  [0xf08d, '❷'], // DINGBAT NEGATIVE CIRCLED DIGIT TWO
+  [0xf08e, '❸'], // DINGBAT NEGATIVE CIRCLED DIGIT THREE
+  [0xf08f, '❹'], // DINGBAT NEGATIVE CIRCLED DIGIT FOUR
+  [0xf090, '❺'], // DINGBAT NEGATIVE CIRCLED DIGIT FIVE
+  [0xf091, '❻'], // DINGBAT NEGATIVE CIRCLED DIGIT SIX
+  [0xf092, '❼'], // DINGBAT NEGATIVE CIRCLED DIGIT SEVEN
+  [0xf093, '❽'], // DINGBAT NEGATIVE CIRCLED DIGIT EIGHT
+  [0xf094, '❾'], // DINGBAT NEGATIVE CIRCLED DIGIT NINE
+  [0xf095, '❿'], // DINGBAT NEGATIVE CIRCLED NUMBER TEN
   [0xf09e, '·'], // MIDDLE DOT
   [0xf09f, '•'], // BULLET
   [0xf0a0, '·'], // MIDDLE DOT
-  [0xf0a1, '⚪'], // MEDIUM WHITE CIRCLE
+  [0xf0a1, '○'], // WHITE CIRCLE
   [0xf0a2, '○'], // WHITE CIRCLE
   [0xf0a3, '○'], // WHITE CIRCLE
   [0xf0a4, '◉'], // FISHEYE
@@ -108,6 +130,7 @@ const SYMBOL_FONT_PUA_DISPLAY: ReadonlyMap<number, string> = new Map([
   [0xf0f0, '⇨'], // RIGHTWARDS WHITE ARROW
   [0xf0f1, '⇧'], // UPWARDS WHITE ARROW
   [0xf0f2, '⇩'], // DOWNWARDS WHITE ARROW
+  [0xf0fa, '🢭'], // rhwp 0.9.1 표(Supplemental Arrows-C)
   [0xf0fb, '✗'], // BALLOT X
   [0xf0fc, '✔'], // HEAVY CHECK MARK
   [0xf0fd, '☒'], // BALLOT BOX WITH X
@@ -120,8 +143,9 @@ export function hancomPuaDisplay(codePoint: number): string | undefined {
 }
 
 /**
- * 기호 글꼴 PUA 글자(U+F020–U+F0FF)만 바꾼 글자. 바뀐 글자는 모두 기본 평면 한 글자라 글자 offset이 그대로다.
- * HWP 쪽 글자 층에 쓴다(한컴 PUA 표는 rhwp 0.7.19가 그리는 것과 다를 수 있어 쓰지 않는다).
+ * 기호 글꼴 PUA 글자(U+F020–U+F0FF)만 바꾼 글자. 바뀐 글자는 모두 code point 한 개다.
+ * HWP 쪽 글자 층에 쓴다(한컴 PUA는 rhwp 0.9.1이 원 숫자를 원 도형 + 숫자 글자로 그리는 등 SVG 글자가 표시 글자와 달라 쓰지 않는다).
+ * U+F06D·U+F0FA는 보조 평면 한 글자(UTF-16 두 단위)로 바뀐다.
  */
 export function symbolFontPuaDisplayText(text: string): string {
   if (!/[\uF020-\uF0FF]/u.test(text)) return text

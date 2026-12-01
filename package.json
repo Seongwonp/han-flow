@@ -20,6 +20,10 @@
         "to": "licenses/rhwp-MIT.txt"
       },
       {
+        "from": "node_modules/@rhwp/core/notices",
+        "to": "licenses/rhwp-notices"
+      },
+      {
         "from": "THIRD_PARTY_NOTICES.md",
         "to": "licenses/THIRD_PARTY_NOTICES.md"
       },
@@ -165,7 +169,7 @@
     "@electron-toolkit/eslint-config-ts": "^1.0.1",
     "@electron-toolkit/tsconfig": "^1.0.1",
     "@electron-toolkit/utils": "^3.0.0",
-    "@rhwp/core": "0.7.19",
+    "@rhwp/core": "0.9.1",
     "@types/adm-zip": "^0.5.8",
     "@types/jest": "^29.5.11",
     "@types/node": "^22.20.4",

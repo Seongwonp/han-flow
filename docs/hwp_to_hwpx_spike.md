@@ -84,5 +84,4 @@ node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> [--core <@rhwp/core 폴더
   원본 `.hwp`를 한/글 COM으로 여는 비교는 창이 멈춰 중단했다.
 - Han-Flow로 변환본을 **편집·저장한 뒤** 한/글에서 다시 여는 왕복은 재지 않았다.
 - 표본은 개인 문서 7종뿐이다. `next_steps.md`의 실제 문서 30종 corpus가 모이면 다시 잰다.
-- `@rhwp/core` 0.7.19 → 0.9.1 판올림: 보기 경로(`verify:hwp-matrix`)와 공개 HWP fixture 생성기(`generate_public_hwp_preload.cjs`)를
-  함께 확인해야 하므로 별도 작업으로 한다.
+- `@rhwp/core`는 같은 날 0.9.1로 올렸다(CHANGELOG "rhwp 0.9.1"). 공개 합성 문서 변환 실패(rhwp `createEmpty` 문서의 ID 표)는 남아 있다.

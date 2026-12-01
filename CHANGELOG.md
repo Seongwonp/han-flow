@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### rhwp 0.9.1
+
+- `@rhwp/core` 0.7.19 → 0.9.1. 개인 `.hwp` 7종·공개 합성 1종에서 쪽 수·용지 정보 같음, SVG 보안 검사 통과, SVG 글자는 0.7.19가 빠뜨리던 글자가 더 그려짐(문서당 0–310자). `exportHwpx()` 글자 누락 0([docs/hwp_to_hwpx_spike.md](docs/hwp_to_hwpx_spike.md)). 대가: WASM 7.0 → 27.9MB(Windows 앱 384 → 409MB, asar 16.7 → 37.9MB), Node 측정 쪽 SVG 그리기 2–3배·parse 수 배 느림(문서당 수십–수백 ms)
+- 기호 글꼴 PUA 표(`SYMBOL_FONT_PUA_DISPLAY`)를 0.9.1이 SVG에 그리는 71개 항목으로 맞춤(U+F020–U+F0FF 전체 대조): 원 숫자 ⓪–⑩·⓿–❿, U+F0FA 추가, U+F06D ● → 🔾, U+F0A1 ⚪ → ○
+- 0.9.1 패키지의 제3자 고지(`notices/`)를 앱 `licenses/rhwp-notices/`에 동봉하고 `verify:notices`가 대조, HWP probe의 engine 버전은 설치된 `@rhwp/core`에서 읽음
+
 ### 복합 run 글자 모양
 
 - 같은 run 안에 `hp:secPr`·`hp:ctrl`·표·도형·다른 `hp:t`가 있는 글자도 글자 모양을 바꿈(`style_patch.ts`): 주변 element는 원래 모양의 앞·뒤 run에 두고 대상 글자(또는 선택 조각)만 새 run으로 나눔, 실행 취소는 원래 bytes. 외부 28종 글자 모양 81.8% → 93.8%(`복합 run` 거부 48 → 0, [docs/editing_coverage_2026-12-01.json](docs/editing_coverage_2026-12-01.json)). 표 문단 글자는 화면에서 계속 `TABLE_PARAGRAPH`로 막음
