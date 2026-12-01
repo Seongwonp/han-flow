@@ -27,7 +27,7 @@ function parseArgs(argv) {
 
 // Node에는 canvas가 없으므로 rhwp 조판용 글자 너비를 근사한다. 원본과 변환본에 같은 근사를 쓰므로
 // 두 쪽 수의 비교에는 영향이 없지만 쪽 수 자체는 실제 한/글과 다를 수 있다.
-function installTextMeasure() {
+export function installTextMeasure() {
   globalThis.measureTextWidth = (font, text) => {
     const size = Number(/([\d.]+)px/.exec(font)?.[1] ?? 16)
     let width = 0
@@ -36,7 +36,7 @@ function installTextMeasure() {
   }
 }
 
-async function loadRhwp(coreDirectory) {
+export async function loadRhwp(coreDirectory) {
   const directory = coreDirectory
     ? resolve(coreDirectory)
     : dirname(createRequire(import.meta.url).resolve('@rhwp/core'))
@@ -50,7 +50,7 @@ const decodeEntities = (text) => text
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
 
 // 쪽마다 SVG를 그려 공백 아닌 글자의 분포를 센다(본문을 보고서에 남기지 않고 비교만 한다).
-function renderedCharacters(document) {
+export function renderedCharacters(document) {
   const counts = new Map()
   const pages = document.pageCount()
   for (let page = 0; page < pages; page++) {
@@ -75,7 +75,7 @@ function difference(before, after) {
 
 const message = (error) => String(error instanceof Error ? error.message : error).slice(0, 160)
 
-async function measureFile(rhwp, path, id, outDirectory) {
+export async function measureFile(rhwp, path, id, outDirectory) {
   const result = { id }
   let original
   let reloaded
@@ -149,4 +149,4 @@ async function main() {
   }
 }
 
-await main()
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()

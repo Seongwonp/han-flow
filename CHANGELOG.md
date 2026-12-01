@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 장기 계획 0단계: 재는 틀과 첫 기준선
+
+- 비공개 실제 문서 corpus 실행기(`corpus:real`: 등록·목록·측정, 익명 id·수치만), 무손실 비교(`corpus:lossless`, probe test), 한/글 왕복(`corpus:hancom`, 한/글 process 하나로 여러 파일), rhwp 나란히 비교(`corpus:side-by-side`, 한/글 저장본에서 시작하는 편집 6가지)
+- [docs/rhwp_baseline_2026-12.md](docs/rhwp_baseline_2026-12.md): 실제 문서 12종 text 편집 97.8%·Enter 56.7%·표 구조 41/230, 편집 없이 저장해도 rhwp는 문단 100%·entry 27%를 다시 쓰고 Han-Flow는 0, 그래도 한/글이 읽는 글·쪽 수는 양쪽 다 같음(6/6). G0는 PDF raster 비교 뒤 확정
+- 장기 계획 승인(2026-12-01), `next_steps.md`가 0단계를 가리킴
+
 ### rhwp를 넘어서는 장기 계획(제안)
 
 - [docs/long_term_plan_beyond_rhwp.md](docs/long_term_plan_beyond_rhwp.md): rhwp 대비 기능 비교, 북극성 지표 6개(실제 문서 편집 가능 비율·한/글 왕복·무손실·보기 정확도·성능·사고), rhwp와 같은 문서로 나란히 재는 벤치마크와 결정 관문 G0, `.hwp` 변환 편집 설계, 0–4단계 계획. 상태는 소유자 승인 전 제안

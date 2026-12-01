@@ -1,0 +1,222 @@
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { extname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { repositoryRoot, decodeHwpxMetrics } from './corpus_runtime.mjs'
+import { measureEditingCoverage } from './editing_coverage.mjs'
+import { installTextMeasure, loadRhwp, measureFile } from './hwp_to_hwpx_spike.mjs'
+
+// 비공개 실제 문서 corpus(장기 계획 4.1절 R). 문서와 manifest는 gitignore된 tests/fixtures/private/real/에만 둔다.
+// manifest·보고서에는 익명 id(R001…)·sha256·형식·종류·수치·사유 code만 남기고 문서 본문·원래 파일 이름은 넣지 않는다.
+//
+// 사용:
+//   node scripts/corpus/real_corpus.mjs add <file.hwp|file.hwpx> --kind <종류> [--kind ...]   문서 등록(복사)
+//   node scripts/corpus/real_corpus.mjs list                                                 등록 목록(id·형식·종류·크기)
+//   node scripts/corpus/real_corpus.mjs measure [--out <report.json>]                        전체 측정(N1 편집 가능 비율)
+// 종류: 공문·양식·시험지·보고서·표중심·긴문서·기타·미분류
+
+export const REAL_CORPUS_ROOT = resolve(repositoryRoot, 'tests/fixtures/private/real')
+const MANIFEST_PATH = join(REAL_CORPUS_ROOT, 'manifest.json')
+export const KINDS = ['공문', '양식', '시험지', '보고서', '표중심', '긴문서', '기타', '미분류']
+const SUMMED = [
+  'textRuns', 'textEditable', 'charStyleEditable', 'paragraphs', 'paraStyleEditable', 'paragraphStructureEditable',
+  'paragraphStructureMismatch', 'noteInsertMismatch', 'tables', 'tableStructureEditable', 'tableCells', 'tableCellsEditable',
+  'characters', 'editableCharacters'
+]
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+export async function readManifest() {
+  if (!existsSync(MANIFEST_PATH)) return { schemaVersion: 1, documents: [] }
+  return JSON.parse(await readFile(MANIFEST_PATH, 'utf8'))
+}
+
+async function writeManifest(manifest) {
+  await mkdir(REAL_CORPUS_ROOT, { recursive: true })
+  await writeFile(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+function nextId(manifest) {
+  const numbers = manifest.documents.map((document) => Number(document.id.slice(1))).filter(Number.isFinite)
+  return `R${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(3, '0')}`
+}
+
+export async function addDocument(path, kinds) {
+  const format = extname(path).toLowerCase().slice(1)
+  if (format !== 'hwp' && format !== 'hwpx') throw new Error('hwp 또는 hwpx 파일만 등록합니다.')
+  for (const kind of kinds) if (!KINDS.includes(kind)) throw new Error(`알 수 없는 종류: ${kind} (${KINDS.join('·')})`)
+  const bytes = await readFile(path)
+  const hash = sha256(bytes)
+  const manifest = await readManifest()
+  const existing = manifest.documents.find((document) => document.sha256 === hash)
+  if (existing) return { id: existing.id, added: false }
+  const id = nextId(manifest)
+  const file = `${id}.${format}`
+  await mkdir(REAL_CORPUS_ROOT, { recursive: true })
+  await copyFile(path, join(REAL_CORPUS_ROOT, file))
+  manifest.documents.push({
+    id,
+    file,
+    format,
+    kinds: kinds.length ? kinds : ['미분류'],
+    sha256: hash,
+    sizeBytes: bytes.length,
+    addedAt: new Date().toISOString().slice(0, 10)
+  })
+  await writeManifest(manifest)
+  return { id, added: true }
+}
+
+function pick(metrics) {
+  return Object.fromEntries(SUMMED.map((key) => [key, metrics?.[key] ?? 0]))
+}
+
+function addInto(target, metrics) {
+  for (const key of SUMMED) target[key] = (target[key] ?? 0) + (metrics[key] ?? 0)
+}
+
+const ratio = (numerator, denominator) => denominator ? Math.round((numerator / denominator) * 1000) / 10 : null
+
+function withRatios(totals) {
+  return {
+    ...totals,
+    textEditablePercent: ratio(totals.textEditable, totals.textRuns),
+    characterWeightedPercent: ratio(totals.editableCharacters, totals.characters),
+    charStylePercent: ratio(totals.charStyleEditable, totals.textRuns),
+    paraStylePercent: ratio(totals.paraStyleEditable, totals.paragraphs),
+    paragraphStructurePercent: ratio(totals.paragraphStructureEditable, totals.paragraphs),
+    tableStructurePercent: ratio(totals.tableStructureEditable, totals.tables)
+  }
+}
+
+function addReasons(target, reasons) {
+  for (const [stage, histogram] of Object.entries(reasons ?? {})) {
+    for (const [reason, count] of Object.entries(histogram)) {
+      const key = `${stage} ${reason}`
+      target[key] = (target[key] ?? 0) + count
+    }
+  }
+}
+
+/** 문서 하나를 잰다. `.hwp`는 rhwp `exportHwpx()`로 변환한 HWPX를, `.hwpx`는 원본을 Han-Flow 편집 경로로 잰다. */
+async function measureDocument(rhwp, document, workDirectory) {
+  const path = join(REAL_CORPUS_ROOT, document.file)
+  const base = { id: document.id, format: document.format, kinds: document.kinds }
+  if (document.format === 'hwp') {
+    const result = await measureFile(rhwp, path, document.id, workDirectory)
+    const error = result.loadError ?? result.exportError ?? result.rhwpReloadError ?? result.hanFlowOpenError ?? result.hanFlowEditingError
+    return {
+      ...base,
+      conversion: {
+        exportMs: result.exportMs,
+        pages: result.original?.pages,
+        reloadPages: result.rhwpReload?.pages,
+        missingCharacters: result.rhwpReload?.missing,
+        extraCharacters: result.rhwpReload?.extra
+      },
+      ...(error ? { error } : {}),
+      metrics: pick(result.hanFlowEditing),
+      reasons: result.hanFlowEditing?.rejectionReasons ?? {}
+    }
+  }
+  try {
+    const open = await decodeHwpxMetrics(path)
+    const editing = await measureEditingCoverage(path)
+    return { ...base, open: { sections: open.sections, paragraphs: open.paragraphs, tables: open.tables }, metrics: pick(editing), reasons: editing.rejectionReasons ?? {} }
+  } catch (error) {
+    return { ...base, error: `${error?.name}: ${String(error?.message ?? error).slice(0, 160)}`, metrics: pick({}), reasons: {} }
+  }
+}
+
+export async function measureRealCorpus({ rhwpCore } = {}) {
+  const manifest = await readManifest()
+  installTextMeasure()
+  const { rhwp, version } = await loadRhwp(rhwpCore)
+  const workDirectory = join(tmpdir(), `han-flow-real-corpus-${process.pid}`)
+  await mkdir(workDirectory, { recursive: true })
+  const documents = []
+  for (const document of manifest.documents) documents.push(await measureDocument(rhwp, document, workDirectory))
+  const total = {}
+  const byKind = {}
+  const reasons = {}
+  for (const result of documents) {
+    addInto(total, result.metrics)
+    addReasons(reasons, result.reasons)
+    for (const kind of result.kinds) addInto(byKind[kind] ??= {}, result.metrics)
+  }
+  return {
+    schemaVersion: 1,
+    measuredAt: new Date().toISOString(),
+    rhwpVersion: version,
+    documentCount: documents.length,
+    total: withRatios(total),
+    byKind: Object.fromEntries(Object.entries(byKind).map(([kind, totals]) => [kind, withRatios(totals)])),
+    topReasons: Object.entries(reasons).sort((left, right) => right[1] - left[1]).slice(0, 20),
+    documents: documents.map(({ reasons: _reasons, ...rest }) => ({ ...rest, metrics: withRatios(rest.metrics) }))
+  }
+}
+
+function formatSummary(report) {
+  const line = (label, totals) => [
+    label.padEnd(10),
+    `run ${String(totals.textRuns).padStart(6)}`,
+    `text ${totals.textEditablePercent ?? '-'}%`,
+    `글자가중 ${totals.characterWeightedPercent ?? '-'}%`,
+    `글자모양 ${totals.charStylePercent ?? '-'}%`,
+    `문단모양 ${totals.paraStylePercent ?? '-'}%`,
+    `Enter ${totals.paragraphStructurePercent ?? '-'}%`,
+    `표구조 ${totals.tableStructureEditable}/${totals.tables}`,
+    `불일치 ${totals.paragraphStructureMismatch + totals.noteInsertMismatch}`
+  ].join(' · ')
+  const lines = [`실제 문서 ${report.documentCount}종 · rhwp ${report.rhwpVersion}`, line('합계', report.total)]
+  for (const [kind, totals] of Object.entries(report.byKind)) lines.push(line(kind, totals))
+  const failed = report.documents.filter((document) => document.error)
+  if (failed.length) lines.push(`실패 ${failed.length}: ${failed.map((document) => `${document.id} ${document.error}`).join(' / ')}`)
+  lines.push('상위 거부 사유:')
+  for (const [reason, count] of report.topReasons.slice(0, 10)) lines.push(`  ${String(count).padStart(6)}  ${reason}`)
+  return lines.join('\n')
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2)
+  if (command === 'add') {
+    const files = []
+    const kinds = []
+    for (let index = 0; index < rest.length; index++) {
+      if (rest[index] === '--kind') kinds.push(rest[++index])
+      else files.push(rest[index])
+    }
+    if (!files.length) throw new Error('등록할 파일을 주세요.')
+    for (const file of files) {
+      const { id, added } = await addDocument(resolve(file), kinds)
+      console.log(added ? `${id} 등록` : `${id} 이미 등록됨(같은 sha256)`)
+    }
+    return
+  }
+  if (command === 'list') {
+    const manifest = await readManifest()
+    for (const document of manifest.documents) {
+      console.log(`${document.id} ${document.format.padEnd(4)} ${document.kinds.join(',').padEnd(8)} ${Math.round(document.sizeBytes / 1024)}KB ${document.addedAt}`)
+    }
+    console.log(`${manifest.documents.length}종`)
+    return
+  }
+  if (command === 'measure') {
+    const outIndex = rest.indexOf('--out')
+    const coreIndex = rest.indexOf('--core')
+    const report = await measureRealCorpus({ rhwpCore: coreIndex >= 0 ? rest[coreIndex + 1] : undefined })
+    const out = outIndex >= 0
+      ? resolve(rest[outIndex + 1])
+      : join(REAL_CORPUS_ROOT, 'reports', `${report.measuredAt.slice(0, 10)}.json`)
+    await mkdir(resolve(out, '..'), { recursive: true })
+    await writeFile(out, `${JSON.stringify(report, null, 2)}\n`)
+    console.log(formatSummary(report))
+    console.log(`보고서: ${out}`)
+    return
+  }
+  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>]')
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()
