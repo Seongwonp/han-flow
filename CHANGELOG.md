@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 한/글 PDF 시각 비교 도구
+
+- `pdf_visual_diff.mjs`(PDF 두 개를 `pdftoppm` 회색조 raster로 쪽별 픽셀 차이 비율), `hancom_visual_check.mjs`(`corpus:visual`: 나란히 비교 결과의 시작 파일·저장본을 한/글로 PDF 저장해 원본 대비·엔진 사이 차이). 전체 실행은 데스크탑에서
+
 ### 장기 계획 0단계: 재는 틀과 첫 기준선
 
 - 비공개 실제 문서 corpus 실행기(`corpus:real`: 등록·목록·측정, 익명 id·수치만), 무손실 비교(`corpus:lossless`, probe test), 한/글 왕복(`corpus:hancom`, 한/글 process 하나로 여러 파일), rhwp 나란히 비교(`corpus:side-by-side`, 한/글 저장본에서 시작하는 편집 6가지)

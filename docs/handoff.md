@@ -81,6 +81,20 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 - 알려진 제한: README "알려진 제한" 절
 - 변경 이력: [CHANGELOG.md](../CHANGELOG.md), 검증 기록: [verification_history.md](verification_history.md)
 
+### 2026-12-01 마지막 상태 (이어서 할 때 먼저 확인)
+
+- 방향: [rhwp를 넘어서는 장기 계획](long_term_plan_beyond_rhwp.md)이 승인되어 **0단계(재는 틀과 기준선)** 진행 중이다. 첫 결과는
+  [rhwp 대비 기준선](rhwp_baseline_2026-12.md), 할 일 목록은 [다음 작업](next_steps.md) 0절.
+- 그날 들어간 것: rhwp 0.9.1, 복합 run 글자 모양, 셀 안 표(안쪽 표) 편집, 글자 칸 안 묶음·고정폭 빈칸, Save As 빈 deflate entry 수정
+  (자체 ZIP 작성기), 측정 도구(`corpus:real`·`corpus:lossless`·`corpus:hancom`·`corpus:side-by-side`·`corpus:visual`).
+- **CI 확인 필요**: 2026-12-01 commit들은 push가 이어져 CI가 서로 취소되었다. main 최신 commit의 Linux·Windows CI 결과부터 본다.
+- 비공개 실제 문서 corpus는 `tests/fixtures/private/real/`(gitignore, manifest·보고서 포함)에만 있다. 새 PC로 옮길 때는 이 폴더를 직접
+  복사한다. 본문·파일 이름은 보고서·로그·commit에 옮기지 않는다.
+- 한/글 COM 측정(`corpus:hancom`·`corpus:side-by-side --hancom`·`corpus:visual`)은 Windows + 한/글 2022에서만 돈다. 한/글 process
+  하나로 여러 파일을 열므로 한/글의 "파일 접근 허용" 창은 실행마다 한 번 "모두 허용"하면 된다(보안 모듈 등록으로 없애지 않는다).
+- Smart App Control이 켜진 PC에서는 빌드한 `release/win-unpacked/Han-Flow.exe`·`electron.exe`가 막힌다. 설치 마법사(`npm run
+  package:win:installer`)로 설치한 앱은 실행됐다. 무거운 측정은 동시에 돌리지 않는다(시간 민감 test가 부하로 실패한 적 있음).
+
 ### 2026-10-20 마지막 상태 (이어서 할 때 먼저 확인)
 
 - 마지막 기능 commit은 `24da592`(도형·그림 자르기·줄 간격 종류)다. 이 commit부터 이 인계 메모까지의 CI 결과를 마지막 세션에서

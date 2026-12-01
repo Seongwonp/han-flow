@@ -11,6 +11,7 @@ npm run corpus:real -- measure                                   # N1 편집 가
 npm run corpus:side-by-side -- --out <dir> --hancom --real       # rhwp 나란히 비교(묶음 B) + 한/글 확인
 npm run corpus:lossless -- <before.hwpx> <after.hwpx>            # N3 무손실 비교 하나
 npm run corpus:hancom -- --out <dir> [--pdf] <files...>          # 한/글 왕복(열기·HWPX 저장·Han-Flow 다시 열기)
+npm run corpus:visual -- <side_by_side 폴더> [--dpi 50]           # 한/글 PDF 쪽별 시각 비교(N4, 아직 전체 실행 전)
 ```
 
 ## N1 — 편집 가능 비율 (Han-Flow, rhwp 0.9.1 변환본)
@@ -74,6 +75,9 @@ npm run corpus:hancom -- --out <dir> [--pdf] <files...>          # 한/글 왕�
 2. "한/글이 같게 읽는다"를 글자와 쪽 수로만 봤다. 글자·문단 모양, 표 테두리, 개체 위치처럼 다시 쓸 때 잃기 쉬운 것은 재지 않았다.
    한/글 PDF를 쪽마다 raster로 비교(N4)해야 "보이는 차이 없음"이라고 말할 수 있다.
 3. 엔진 차이가 실제로 드러난 R004 S1(rhwp만 쪽 수 바뀜)의 원인을 아직 보지 않았다.
+
+2026-12-01 저녁 도구 확인: R002(20쪽) S1에서 rhwp 저장본과 Han-Flow 저장본의 한/글 PDF가 30dpi 회색조로 20쪽 모두 차이 0이었다. 전체
+12종 실행은 CPU 부하로 이 PC에서 멈췄고 데스크탑에서 이어 한다.
 
 **제안**: 확정은 미루고 다음 측정을 먼저 한다. (a) 한/글 PDF raster 비교로 S0·S1에서 시각 차이 재기 (b) 표 셀 글자·찾아 바꾸기 시나리오
 추가 (c) `.hwpx` 원본 10종 확보 뒤 다시 재기. 그때도 차이가 보이지 않으면 계획 5절 둘째 줄대로 "무손실"을 앞세우지 않고, 데스크톱
