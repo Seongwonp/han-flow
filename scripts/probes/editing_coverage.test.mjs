@@ -85,7 +85,7 @@ test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정�
       textRuns: 5,
       anchored: 5,
       textEditable: 5,
-      charStyleEditable: 4,
+      charStyleEditable: 5,
       paragraphs: 5,
       paraStyleEditable: 5,
       noTextParagraphs: 0,
@@ -100,9 +100,7 @@ test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정�
       characters: 32,
       editableCharacters: 32
     })
-    assert.deepEqual(list.rejectionReasons.charStyle, {
-      'style_patch: 복합 run은 아직 style을 편집할 수 없습니다.': 1
-    })
+    assert.deepEqual(list.rejectionReasons.charStyle, {})
 
     const total = aggregateCoverage([baseline, list])
     assert.equal(total.textRuns, 16)

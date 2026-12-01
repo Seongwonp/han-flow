@@ -185,8 +185,10 @@ describe('표만 든 문단의 표 앞·뒤 글자 입력', () => {
     expect(applyEditTransaction(result.package, result.inverse!).package.readEntry(sectionPath)).toEqual(original)
     const styled = applyParagraphStyleCommand(result.package, { type: 'apply-paragraph-style', sectionPath, textNodeId: trailing.textNodeId, align: 'CENTER' })
     expect(styled.changed).toBe(true)
-    expect(() => applyCharacterStyleCommand(result.package, { type: 'apply-character-style', sectionPath, textNodeId: trailing.textNodeId, bold: true }))
-      .toThrow(HwpxEditConflictError)
+    // 코어는 표를 원래 모양의 run에 남기고 표 뒤 글자만 새 run으로 나눠 글자 모양을 바꾼다(화면 capability는 TABLE_PARAGRAPH로 막는다).
+    const italic = applyCharacterStyleCommand(result.package, { type: 'apply-character-style', sectionPath, textNodeId: trailing.textNodeId, italic: true })
+    expect(italic.changed).toBe(true)
+    expect(italic.package.readEntry(sectionPath).toString('utf8')).toMatch(/<\/hp:tbl><\/hp:run><hp:run charPrIDRef="\d+"><hp:t>뒤<\/hp:t><\/hp:run>/)
   })
 
   test('표 앞·뒤 caret은 0 위치 caret만 받고 글자·문단 모양·문단 나눔을 거부한다', async () => {

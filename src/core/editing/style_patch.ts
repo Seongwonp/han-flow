@@ -134,10 +134,10 @@ interface TextStyleContext {
   run?: SourceElement
   paragraph: SourceElement
   /**
-   * 글자 모양 대상 run이 `hp:t` 앞에 번호 control(각주·미주 본문 첫 run의 `hp:ctrl/hp:autoNum`)을 함께 가지면 true.
-   * 글자 모양은 번호 control을 원래 모양의 run에 남기고 `hp:t`만 새 run으로 나누어 바꾼다.
+   * 글자 모양 대상 run이 `hp:t` 앞·뒤에 다른 element(예: `hp:secPr`·`hp:ctrl`·`hp:tbl`·도형·다른 `hp:t`)를 함께 가지면 true.
+   * 글자 모양은 주변 element를 원래 모양의 run에 남기고 대상 `hp:t`만 새 run으로 나누어 바꾼다.
    */
-  leadingNumber?: boolean
+  splitAroundSiblings?: boolean
 }
 
 interface StyleDefinition {
@@ -185,42 +185,18 @@ function locateTextStyleContext(
   if (!run || !paragraph || run.parent !== paragraph || !isStyleEditableParagraph(tree, paragraph)) {
     throw new HwpxEditConflictError(STYLE_SCOPE_MESSAGE)
   }
-  let leadingNumber = false
+  let splitAroundSiblings = false
   if (target === 'character') {
-    const descendants = findAllDescendantElements(run)
-    const simple = descendants.filter((element) => element.name === 'hp:t').length === 1 && descendants.every((element) => element.name === 'hp:t')
-    leadingNumber = !simple && isLeadingNumberRun(tree, run, textNode)
-    if (!simple && !leadingNumber) throw new HwpxEditConflictError('복합 run은 아직 style을 편집할 수 없습니다.')
+    if (textNode.parent !== run || !textNode.children.every((node) => node.kind === 'text')) {
+      throw new HwpxEditConflictError('복합 run은 아직 style을 편집할 수 없습니다.')
+    }
+    splitAroundSiblings = run.children.some((node) => node !== textNode && node.kind === 'element')
   }
-  return { tree, textNode, run, paragraph, ...(leadingNumber ? { leadingNumber } : {}) }
+  return { tree, textNode, run, paragraph, ...(splitAroundSiblings ? { splitAroundSiblings } : {}) }
 }
 
 const STYLE_SCOPE_MESSAGE =
   '글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.'
-
-/** 번호 control(`hp:ctrl` 안에 `hp:autoNum`·`hp:autoNumFormat`만)인지. */
-function isNumberControl(node: SourceNode): boolean {
-  if (node.kind !== 'element' || node.name !== 'hp:ctrl') return false
-  const descendants = findAllDescendantElements(node)
-  return descendants.some((element) => element.name === 'hp:autoNum') &&
-    descendants.every((element) => element.name === 'hp:autoNum' || element.name === 'hp:autoNumFormat')
-}
-
-/**
- * run 자식이 번호 control 하나 이상(과 공백 text) 뒤에 `hp:t` 하나뿐인지. 한/글은 각주·미주 본문 첫 문단의 번호와 글자를 한 run에
- * 저장한다. 번호 control이 없는 run과 같이 `hp:t`는 글자만 가져야 한다(`hp:lineBreak`·`hp:tab`이 든 run은 복합 run이다).
- */
-function isLeadingNumberRun(tree: SourceTree, run: SourceElement, textNode: SourceElement): boolean {
-  const index = run.children.indexOf(textNode)
-  if (index <= 0) return false
-  const blank = (node: SourceNode) => node.kind === 'text' && !textRaw(tree, node).trim()
-  const before = run.children.slice(0, index)
-  const after = run.children.slice(index + 1)
-  return before.some(isNumberControl) &&
-    before.every((node) => isNumberControl(node) || blank(node)) &&
-    after.every(blank) &&
-    findAllDescendantElements(textNode).length === 0
-}
 
 /** 글자만 든 subList 판정용 접근자(viewer decoder의 `isPlainTextSubList`와 같은 규칙 `isPlainSubList`). */
 const plainSubListAccess = (tree: SourceTree) => ({
@@ -267,19 +243,6 @@ function referenceElementOf(context: TextStyleContext, target: 'character' | 'pa
   if (target === 'paragraph') return context.paragraph
   if (!context.run) throw new HwpxEditConflictError('글자 모양을 바꿀 run이 없습니다.')
   return context.run
-}
-
-function findAllDescendantElements(node: SourceElement): SourceElement[] {
-  const result: SourceElement[] = []
-  const visit = (children: readonly SourceNode[]): void => {
-    for (const child of children) {
-      if (child.kind !== 'element') continue
-      result.push(child)
-      visit(child.children)
-    }
-  }
-  visit(node.children)
-  return result
 }
 
 function directChildElements(parent: SourceElement, name: string): SourceElement[] {
@@ -745,8 +708,8 @@ export function applyCharacterStyleCommand(
   const { context, trees } = staged
   const sectionTree = context.tree
   const partial = from !== to && !(from === 0 && to === anchor.text.length)
-  const leadingNumber = context.leadingNumber === true
-  if (!partial && !leadingNumber) {
+  const splitAroundSiblings = context.splitAroundSiblings === true
+  if (!partial && !splitAroundSiblings) {
     const committed = commitTrees(sourcePackage, trees, command.sectionPath, sectionTree, staged.headerTree)
     return {
       package: committed.package,
@@ -764,10 +727,8 @@ export function applyCharacterStyleCommand(
     }
   }
 
-  // 부분 선택: reference를 바꾼 run을 좌·선택·우 run으로 나눈다. 전환 전 경로와 같게 reference 변경과 분할을
-  // 서로 다른 revision으로 쓴다(header → section reference → section 분할).
-  // 번호 control이 앞에 든 run(각주·미주 첫 run)은 선택과 관계없이 번호 control을 원래 모양의 run 하나로 떼어 앞에 두고,
-  // 글자 조각만 나눈다. 선택이 없거나 글자 전체면 글자 전체가 새 모양 run 하나다.
+  // 부분 선택 또는 복합 run: reference를 바꾼 run을 주변 element·좌·선택·우 run으로 나눈다.
+  // 대상 `hp:t` 앞·뒤의 `hp:secPr`·`hp:ctrl`·도형·다른 `hp:t` 등은 원래 모양의 run에 그대로 두고, 대상 `hp:t` 조각만 나눈다.
   const [pieceFrom, pieceTo] = partial ? [from, to] : [0, anchor.text.length]
   const run = referenceElementOf(context, 'character')
   const textNode = context.textNode!
@@ -776,11 +737,18 @@ export function applyCharacterStyleCommand(
   const index = run.children.indexOf(textNode)
   const serializeNodes = (nodes: readonly SourceNode[]): string =>
     nodes.map((node) => serializeSourceNode(sectionTree, node)).join('')
-  const leadingRun = leadingNumber
-    ? staged.referenceTag + serializeNodes(run.children.slice(0, index)) + elementCloseTag(sectionTree, run)
+  const beforeNodes = run.children.slice(0, index)
+  const afterNodes = run.children.slice(index + 1)
+  const hasBeforeElements = beforeNodes.some((node) => node.kind === 'element')
+  const hasAfterElements = afterNodes.some((node) => node.kind === 'element')
+  const leadingRun = hasBeforeElements
+    ? staged.referenceTag + serializeNodes(beforeNodes) + elementCloseTag(sectionTree, run)
     : ''
-  const beforeText = (leadingNumber ? '' : serializeNodes(run.children.slice(0, index))) + elementOpenTag(sectionTree, textNode)
-  const afterText = elementCloseTag(sectionTree, textNode) + serializeNodes(run.children.slice(index + 1)) +
+  const trailingRun = hasAfterElements
+    ? staged.referenceTag + serializeNodes(afterNodes) + elementCloseTag(sectionTree, run)
+    : ''
+  const beforeText = (hasBeforeElements ? '' : serializeNodes(beforeNodes)) + elementOpenTag(sectionTree, textNode)
+  const afterText = elementCloseTag(sectionTree, textNode) + (hasAfterElements ? '' : serializeNodes(afterNodes)) +
     elementCloseTag(sectionTree, run)
   // 자른 조각은 원문 표기(entity 포함)를 그대로 쓴다. 선택 경계는 surrogate 검사를 통과했으므로 entity 경계다.
   const raw = textNode.children
@@ -796,6 +764,7 @@ export function applyCharacterStyleCommand(
   if (pieceFrom > 0) fragments.push(withText(raw.slice(0, cutFrom), staged.referenceTag))
   fragments.push(withText(raw.slice(cutFrom, cutTo), staged.nextReferenceTag))
   if (pieceTo < anchor.text.length) fragments.push(withText(raw.slice(cutTo), staged.referenceTag))
+  if (trailingRun) fragments.push(trailingRun)
   const splitFragment = fragments.join('')
 
   let nextPackage = sourcePackage

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 복합 run 글자 모양
+
+- 같은 run 안에 `hp:secPr`·`hp:ctrl`·표·도형·다른 `hp:t`가 있는 글자도 글자 모양을 바꿈(`style_patch.ts`): 주변 element는 원래 모양의 앞·뒤 run에 두고 대상 글자(또는 선택 조각)만 새 run으로 나눔, 실행 취소는 원래 bytes. 외부 28종 글자 모양 81.8% → 93.8%(`복합 run` 거부 48 → 0, [docs/editing_coverage_2026-12-01.json](docs/editing_coverage_2026-12-01.json)). 표 문단 글자는 화면에서 계속 `TABLE_PARAGRAPH`로 막음
+
 ### HWP → HWPX 변환 spike
 
 - `@rhwp/core` `exportHwpx()` 변환 품질 측정 스크립트(`scripts/corpus/hwp_to_hwpx_spike.mjs`)와 결과([docs/hwp_to_hwpx_spike.md](docs/hwp_to_hwpx_spike.md)): 0.9.1은 개인 `.hwp` 7종을 글자 손실 0·쪽 수 같게 변환하고 한/글 2022에서 7/7 열림(0.7.19는 1종 50자 누락). 변환본 편집의 병목은 표 안의 표(text run 31%)와 표 구조 0/29

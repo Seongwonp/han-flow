@@ -495,4 +495,67 @@ describe('HWPX 문단·글자 style patch', () => {
     expect(applyRestoreStyleCommand(header.package, header.inverse as Parameters<typeof applyRestoreStyleCommand>[1]).package.readEntry(sectionPath))
       .toEqual(source.readEntry(sectionPath))
   })
+
+  test('hp:secPr·hp:ctrl·다른 hp:t와 함께 있는 run의 글자 모양을 주변 element를 남긴 채 바꾸고 undo·redo한다', async () => {
+    const counted = await sourceWithCounts()
+    const baseSection = counted.readEntry(sectionPath).toString('utf8')
+    const injectedSection = baseSection.replace(
+      '<hp:t></hp:t>',
+      '<hp:t>앞조각</hp:t><hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="n" editable="1" dirty="0"/></hp:ctrl><hp:t>뒤조각</hp:t>'
+    )
+    const source = counted.withEntry(sectionPath, Buffer.from(injectedSection))
+    const firstAnchor = listHwpxTextAnchors(source, sectionPath).find((candidate) => candidate.text === '앞조각')!
+    const secondAnchor = listHwpxTextAnchors(source, sectionPath).find((candidate) => candidate.text === '뒤조각')!
+
+    // 앞·뒤 element가 있는 run의 부분 선택 글자 모양 변경
+    const styled = applyCharacterStyleCommand(source, {
+      type: 'apply-character-style',
+      sectionPath,
+      textNodeId: secondAnchor.textNodeId,
+      from: 1,
+      to: 2,
+      italic: true
+    })
+    expect(styled.changed).toBe(true)
+    const sectionAfter = styled.package.readEntry(sectionPath).toString('utf8')
+    expect(sectionAfter).toContain('<hp:t>앞조각</hp:t><hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="n" editable="1" dirty="0"/></hp:ctrl></hp:run>')
+    expect(sectionAfter).toContain('<hp:t>뒤</hp:t></hp:run>')
+    expect(sectionAfter).toContain('<hp:t>조</hp:t></hp:run>')
+    expect(sectionAfter).toContain('<hp:t>각</hp:t></hp:run>')
+
+    // undo → 원래 run bytes 복원, redo → 동일 결과 복원
+    if (styled.inverse?.type !== 'restore-character-run') throw new Error('restore-character-run inverse가 없습니다.')
+    const undone = applyRestoreCharacterRunCommand(styled.package, styled.inverse)
+    expect(undone.package.readEntry(sectionPath)).toEqual(source.readEntry(sectionPath))
+    expect(undone.package.readEntry('Contents/header.xml')).toEqual(source.readEntry('Contents/header.xml'))
+    const redone = applyRestoreCharacterRunCommand(undone.package, undone.inverse as Parameters<typeof applyRestoreCharacterRunCommand>[1])
+    expect(redone.package.readEntry(sectionPath)).toEqual(styled.package.readEntry(sectionPath))
+
+    // 첫 번째 hp:t 전체 선택 시 뒤쪽 element를 별도 run으로 유지
+    const firstStyled = applyCharacterStyleCommand(source, {
+      type: 'apply-character-style',
+      sectionPath,
+      textNodeId: firstAnchor.textNodeId,
+      italic: true
+    })
+    expect(firstStyled.package.readEntry(sectionPath).toString('utf8')).toContain(
+      '<hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="n" editable="1" dirty="0"/></hp:ctrl><hp:t>뒤조각</hp:t></hp:run>'
+    )
+    if (firstStyled.inverse?.type !== 'restore-character-run') throw new Error('restore-character-run inverse가 없습니다.')
+    expect(applyRestoreCharacterRunCommand(firstStyled.package, firstStyled.inverse).package.readEntry(sectionPath))
+      .toEqual(source.readEntry(sectionPath))
+
+    // hp:t 안에 hp:lineBreak가 섞인 경우는 여전히 거부한다.
+    const inlineSection = baseSection.replace('<hp:t></hp:t>', '<hp:t>줄1<hp:lineBreak/>줄2</hp:t>')
+    const inlineSource = counted.withEntry(sectionPath, Buffer.from(inlineSection))
+    const inlineAnchor = listHwpxTextAnchors(inlineSource, sectionPath).find((candidate) => candidate.text === '줄1\n줄2')!
+    expect(() =>
+      applyCharacterStyleCommand(inlineSource, {
+        type: 'apply-character-style',
+        sectionPath,
+        textNodeId: inlineAnchor.textNodeId,
+        bold: true
+      })
+    ).toThrow('복합 run')
+  })
 })
