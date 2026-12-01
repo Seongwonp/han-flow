@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### HWP → HWPX 변환 spike
+
+- `@rhwp/core` `exportHwpx()` 변환 품질 측정 스크립트(`scripts/corpus/hwp_to_hwpx_spike.mjs`)와 결과([docs/hwp_to_hwpx_spike.md](docs/hwp_to_hwpx_spike.md)): 0.9.1은 개인 `.hwp` 7종을 글자 손실 0·쪽 수 같게 변환하고 한/글 2022에서 7/7 열림(0.7.19는 1종 50자 누락). 변환본 편집의 병목은 표 안의 표(text run 31%)와 표 구조 0/29
+
 ### 호·곡선·연결선·묶음 도형, 그림 자르기, 겹침 허용 안 함, 줄 간격 종류
 
 - 도형을 SVG로 그림(`shape_decoder.ts`·`ShapeView.tsx`): 호(`hp:arc` 보통·부채꼴·활꼴, 중심·두 축 끝점의 4분의 1 타원), 곡선(`hp:curve`, `CURVE` 조각 셋 = 3차 Bézier), 연결선(`hp:connectLine` 직선·꺾은선·곡선, 종류별 화살표), 묶음 도형(`hp:container`, 안쪽 위치·크기·회전·대칭을 곱해 평탄화, 중첩 묶음, 위치 없는 안쪽 도형은 `hp:renderingInfo` 행렬). 선 모양(점선·끝 모양·시작/끝 화살표 9종·크기·투명도)과 채우기(단색·무늬 6종·선형/원형 그러데이션·투명도), 줄 안 도형도 SVG, 사각형이 아닌 글상자는 도형을 글 뒤에 그림

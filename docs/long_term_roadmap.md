@@ -244,6 +244,9 @@ stack만 진단 정보 후보로 삼는다.
 편집 시 HWPX 변환본으로 저장하는 방안을 우선 검토한다. 자체 binary writer는 CFB record,
 DocInfo reference, BinData와 version별 왕복 corpus를 소유할 별도 프로젝트 규모로 판단한다.
 
+2026-12-01 spike: `@rhwp/core` 0.9.1 `exportHwpx()`가 개인 `.hwp` 7종을 글자 손실 없이 변환하고 한/글 2022가 같은 쪽 수로
+연다. 자체 변환기보다 이 경로를 먼저 쓴다([HWP → HWPX 변환 spike](hwp_to_hwpx_spike.md)).
+
 ## 5. release line
 
 현재 `1.0.0-rc.1`은 공개 안정판이 아니라 개인 검증용 역사적 version이다. 공개 version 정책은
