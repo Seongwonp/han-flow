@@ -55,14 +55,19 @@ export function paragraphMetricNode(paraPr: OrderedXmlNode, name: string): { nod
   return preferred && scale !== undefined ? { node: preferred.node, scale } : undefined
 }
 const textOf = (node: OrderedXmlNode | undefined): string => !node ? '' : walkOrderedXml(node.children).filter((item) => item.name === '#text').map((item) => item.text ?? '').join('')
+/** `hp:t` 안 inline control의 글자(편집 코어 `INLINE_TEXT_CONTROLS`와 같다). 묶음 빈칸은 U+00A0, 고정폭 빈칸은 U+2007이다. */
+const INLINE_CONTROL_TEXT: Readonly<Record<string, string>> = {
+  'hp:lineBreak': '\n',
+  'hp:tab': '\t',
+  'hp:nbSpace': '\u00a0',
+  'hp:fwSpace': '\u2007'
+}
 const inlineTextOf = (node: OrderedXmlNode): string => node.children.map((item) => {
   if (item.name === '#text') return item.text ?? ''
-  if (item.name === 'hp:lineBreak') return '\n'
-  if (item.name === 'hp:tab') return '\t'
-  return textOf(item)
+  return INLINE_CONTROL_TEXT[item.name] ?? textOf(item)
 }).join('')
 const isEditableInlineText = (node: OrderedXmlNode): boolean => node.children.every(
-  (item) => item.name === '#text' || item.name === 'hp:lineBreak' || item.name === 'hp:tab'
+  (item) => item.name === '#text' || (INLINE_CONTROL_TEXT[item.name] !== undefined && !item.children.length)
 )
 const box = (node?: OrderedXmlNode) => ({ top: num(node?.attributes.top), right: num(node?.attributes.right), bottom: num(node?.attributes.bottom), left: num(node?.attributes.left) })
 

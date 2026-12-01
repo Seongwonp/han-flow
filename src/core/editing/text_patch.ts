@@ -129,9 +129,15 @@ function isSelfClosingTextTag(tag: string): boolean {
   return /^<\s*hp:t(?=[\s/])/.test(tag) && SELF_CLOSING_END.test(tag)
 }
 
-const INLINE_TEXT_CONTROLS: Readonly<Record<string, string>> = {
+/**
+ * `hp:t` 안의 자기 닫힘 inline control과 그 논리 글자. 묶음 빈칸(`hp:nbSpace`)은 줄을 나누지 않는 빈칸(U+00A0), 고정폭 빈칸
+ * (`hp:fwSpace`)은 숫자 폭 빈칸(U+2007)이다. 지우지 않은 control은 원문 element 그대로 남고, 새로 넣는 U+00A0·U+2007은 글자로 쓴다.
+ */
+export const INLINE_TEXT_CONTROLS: Readonly<Record<string, string>> = {
   'hp:lineBreak': '\n',
-  'hp:tab': '\t'
+  'hp:tab': '\t',
+  'hp:nbSpace': '\u00a0',
+  'hp:fwSpace': '\u2007'
 }
 
 export function escapeXmlText(text: string): string {
@@ -166,7 +172,7 @@ function hwpxTextContentNodes(text: string): SourceNode[] {
 }
 
 /**
- * `hp:t` element의 논리 텍스트. text와 자기 닫힘 `hp:lineBreak`/`hp:tab`만 있어야 하고,
+ * `hp:t` element의 논리 텍스트. text와 자기 닫힘 inline control(`INLINE_TEXT_CONTROLS`)만 있어야 하고,
  * 그 밖의 자식(comment·CDATA·PI·다른 element)이나 해석할 수 없는 entity가 있으면 undefined다.
  */
 function hwpxTextValue(tree: SourceTree, element: SourceElement): string | undefined {
@@ -189,7 +195,7 @@ function hwpxTextValue(tree: SourceTree, element: SourceElement): string | undef
   return text
 }
 
-/** 자기 닫힘 inline control element(`hp:lineBreak`/`hp:tab`)는 논리 text 한 글자다. 그 밖의 node는 0. */
+/** 자기 닫힘 inline control element(`INLINE_TEXT_CONTROLS`)는 논리 text 한 글자다. 그 밖의 node는 0. */
 function inlineControlLength(node: SourceNode): number {
   return node.kind === 'element' && node.selfClosing && INLINE_TEXT_CONTROLS[node.name] !== undefined ? 1 : 0
 }
@@ -282,7 +288,7 @@ function spliceTextChildren(
 }
 
 /**
- * inverse의 `insertSource`를 `hp:t` 자식 node로 만든다. text와 자기 닫힘 `hp:lineBreak`/`hp:tab`만 받고,
+ * inverse의 `insertSource`를 `hp:t` 자식 node로 만든다. text와 자기 닫힘 inline control(`INLINE_TEXT_CONTROLS`)만 받고,
  * 해석한 논리 text가 `insert`와 다르면 거부한다.
  */
 function insertSourceNodes(insertSource: string, insert: string): SourceNode[] {

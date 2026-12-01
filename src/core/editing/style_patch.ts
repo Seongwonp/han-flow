@@ -2,10 +2,12 @@ import { HwpxSourcePackage } from '../parser/source_package'
 import {
   HwpxEditConflictError,
   HwpxLossReport,
+  INLINE_TEXT_CONTROLS,
   invalidateHwpxTextIndex,
   listHwpxTextAnchors,
   locateHwpxEmptyParagraph,
-  locateHwpxTextElement
+  locateHwpxTextElement,
+  splitHwpxTextContent
 } from './text_patch'
 import { isEmptyParagraphAnchorId, isTableCaretAnchorId } from './empty_paragraph_anchor'
 import {
@@ -29,7 +31,6 @@ import {
   parseSourceFragment,
   parseTagAttributes,
   parseSourceTree,
-  rawTextOffset,
   readTagAttribute,
   replaceSourceNode,
   serializeSourceNode,
@@ -40,7 +41,6 @@ import {
   SourceNode,
   SourceTree,
   spliceSourceChildren,
-  textRaw,
   writeTagAttribute
 } from './source_tree'
 import { buildLossReport, findTagEnd, isSurrogateBoundarySafe } from './xml_scan'
@@ -187,7 +187,10 @@ function locateTextStyleContext(
   }
   let splitAroundSiblings = false
   if (target === 'character') {
-    if (textNode.parent !== run || !textNode.children.every((node) => node.kind === 'text')) {
+    // 글자 칸 안에는 글자와 자기 닫힘 inline control(줄 바꿈·탭·묶음 빈칸·고정폭 빈칸)만 있어야 한다.
+    const inlineOnly = textNode.children.every((node) =>
+      node.kind === 'text' || (node.kind === 'element' && node.selfClosing && INLINE_TEXT_CONTROLS[node.name] !== undefined))
+    if (textNode.parent !== run || !inlineOnly) {
       throw new HwpxEditConflictError('복합 run은 아직 style을 편집할 수 없습니다.')
     }
     splitAroundSiblings = run.children.some((node) => node !== textNode && node.kind === 'element')
@@ -760,20 +763,15 @@ export function applyCharacterStyleCommand(
   const beforeText = (hasBeforeElements ? '' : serializeNodes(beforeNodes)) + elementOpenTag(sectionTree, textNode)
   const afterText = elementCloseTag(sectionTree, textNode) + (hasAfterElements ? '' : serializeNodes(afterNodes)) +
     elementCloseTag(sectionTree, run)
-  // 자른 조각은 원문 표기(entity 포함)를 그대로 쓴다. 선택 경계는 surrogate 검사를 통과했으므로 entity 경계다.
-  const raw = textNode.children
-    .map((node) => {
-      if (node.kind !== 'text') throw new HwpxEditConflictError('복합 run은 아직 style을 편집할 수 없습니다.')
-      return textRaw(sectionTree, node)
-    })
-    .join('')
-  const cutFrom = rawTextOffset(raw, pieceFrom)
-  const cutTo = rawTextOffset(raw, pieceTo)
+  // 자른 조각은 원문 표기(entity·inline control element 포함)를 그대로 쓴다. 선택 경계는 surrogate 검사를 통과했으므로 entity
+  // 경계이고, 경계 위치의 inline control은 뒤 조각에 든다(문단 나누기와 같은 `splitHwpxTextContent`).
+  const head = splitHwpxTextContent(sectionTree, textNode, pieceFrom)
+  const tail = splitHwpxTextContent(sectionTree, textNode, pieceTo)
   const withText = (piece: string, openTag: string): string => openTag + beforeText + piece + afterText
   const fragments: string[] = leadingRun ? [leadingRun] : []
-  if (pieceFrom > 0) fragments.push(withText(raw.slice(0, cutFrom), staged.referenceTag))
-  fragments.push(withText(raw.slice(cutFrom, cutTo), staged.nextReferenceTag))
-  if (pieceTo < anchor.text.length) fragments.push(withText(raw.slice(cutTo), staged.referenceTag))
+  if (pieceFrom > 0) fragments.push(withText(head.before, staged.referenceTag))
+  fragments.push(withText(tail.before.slice(head.before.length), staged.nextReferenceTag))
+  if (pieceTo < anchor.text.length) fragments.push(withText(tail.after, staged.referenceTag))
   if (trailingRun) fragments.push(trailingRun)
   const splitFragment = fragments.join('')
 

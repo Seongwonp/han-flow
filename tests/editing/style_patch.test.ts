@@ -8,7 +8,7 @@ import {
   applyRestoreCharacterRunCommand,
   applyRestoreStyleCommand
 } from '../../src/core/editing/style_patch'
-import { listHwpxTextAnchors } from '../../src/core/editing/text_patch'
+import { HwpxEditConflictError, listHwpxTextAnchors } from '../../src/core/editing/text_patch'
 import { EditTransaction, EditorSelection } from '../../src/core/editing/transaction'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
@@ -545,17 +545,38 @@ describe('HWPX 문단·글자 style patch', () => {
     expect(applyRestoreCharacterRunCommand(firstStyled.package, firstStyled.inverse).package.readEntry(sectionPath))
       .toEqual(source.readEntry(sectionPath))
 
-    // hp:t 안에 hp:lineBreak가 섞인 경우는 여전히 거부한다.
-    const inlineSection = baseSection.replace('<hp:t></hp:t>', '<hp:t>줄1<hp:lineBreak/>줄2</hp:t>')
+    // hp:t 안의 줄 바꿈·묶음 빈칸·고정폭 빈칸은 원문 element 그대로 앞·뒤 조각에 남기고 선택 조각만 나눈다.
+    const inlineSection = baseSection.replace('<hp:t></hp:t>', '<hp:t>줄1<hp:lineBreak/>묶음<hp:nbSpace/>고정<hp:fwSpace/>끝</hp:t>')
     const inlineSource = counted.withEntry(sectionPath, Buffer.from(inlineSection))
-    const inlineAnchor = listHwpxTextAnchors(inlineSource, sectionPath).find((candidate) => candidate.text === '줄1\n줄2')!
+    const inlineAnchor = listHwpxTextAnchors(inlineSource, sectionPath).find((candidate) => candidate.text === '줄1\n묶음\u00a0고정\u2007끝')!
+    expect(inlineAnchor).toBeDefined()
+    // '묶음 고' 조각(offset 3–7)을 기울인다.
+    const inlineStyled = applyCharacterStyleCommand(inlineSource, {
+      type: 'apply-character-style',
+      sectionPath,
+      textNodeId: inlineAnchor.textNodeId,
+      from: 3,
+      to: 7,
+      italic: true
+    })
+    const inlineXml = inlineStyled.package.readEntry(sectionPath).toString('utf8')
+    expect(inlineXml).toContain('<hp:t>줄1<hp:lineBreak/></hp:t></hp:run>')
+    expect(inlineXml).toContain('<hp:t>묶음<hp:nbSpace/>고</hp:t></hp:run>')
+    expect(inlineXml).toContain('<hp:t>정<hp:fwSpace/>끝</hp:t></hp:run>')
+    if (inlineStyled.inverse?.type !== 'restore-character-run') throw new Error('restore-character-run inverse가 없습니다.')
+    expect(applyRestoreCharacterRunCommand(inlineStyled.package, inlineStyled.inverse).package.readEntry(sectionPath))
+      .toEqual(inlineSource.readEntry(sectionPath))
+
+    // 글자 칸 안에 그 밖의 element가 있으면 계속 거부한다.
+    const unknownSection = baseSection.replace('<hp:t></hp:t>', '<hp:t>앞<hp:markpenBegin color="#FFFF00"/>뒤</hp:t>')
+    const unknownSource = counted.withEntry(sectionPath, Buffer.from(unknownSection))
     expect(() =>
-      applyCharacterStyleCommand(inlineSource, {
+      applyCharacterStyleCommand(unknownSource, {
         type: 'apply-character-style',
         sectionPath,
         textNodeId: inlineAnchor.textNodeId,
         bold: true
       })
-    ).toThrow('복합 run')
+    ).toThrow(HwpxEditConflictError)
   })
 })

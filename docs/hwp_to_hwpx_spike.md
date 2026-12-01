@@ -87,6 +87,9 @@ node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> [--core <@rhwp/core 폴더
   text run 3,649/5,814(62.8%), 글자 가중 29,473/75,445(39.1%), 표 구조 41/201. 가장 큰 거부는 수식 등이 글자 사이에 든 혼합 inline
   (`DECODER_MIXED_INLINE_CONTENT` anchor 없음 835, `NOT_LISTED_PARAGRAPH_HAS_UNANCHORED_INLINE` 1,010, 셀 안 165 run)이다.
 
+- **빈칸 수정 뒤 시험지 5종**: text run 5,680/5,814(97.7%), 글자 가중 74,730/75,445(99.1%). "혼합 inline"의 정체는 수식이 아니라 글자 칸 안의
+  묶음 빈칸·고정폭 빈칸이었다([편집 coverage](editing_coverage.md)).
+
 ## 확인하지 못한 것 · 다음 단계
 
 - 한/글에서 연 변환본을 화면으로 원본과 나란히 비교하지 않았다(쪽 수만 확인). `forceopen` 옵션으로 열어서 경고 창이 떴는지도 모른다.

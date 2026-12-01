@@ -8,7 +8,7 @@
  * 1. 문단 element 자식은 `hp:run`·`hp:linesegarray`뿐이어야 한다.
  * 2. `hp:run`이 하나 이상 있어야 한다.
  * 3. 문단 안 element가 아닌 node는 공백 text뿐이어야 한다.
- * 4. 각 run은 직속 `hp:t`가 정확히 하나이고, 모든 자손 element가 `hp:t`·`hp:lineBreak`·`hp:tab`이어야 한다.
+ * 4. 각 run은 직속 `hp:t`가 정확히 하나이고, 모든 자손 element가 `hp:t`·`hp:lineBreak`·`hp:tab`·`hp:nbSpace`·`hp:fwSpace`이어야 한다.
  * 5. run 안 `hp:t` 밖 node는 공백 text뿐이어야 한다.
  *
  * 수식·글상자·그림·표·각주·구역 정의(`hp:secPr`)·`hp:ctrl` 같은 element가 문단이나 run 안에 있으면 `PARAGRAPH_HAS_OBJECT`,
@@ -19,7 +19,7 @@
  * 글자를 첫 run에 함께 둔다. 이 문단만 첫 run의 `hp:t` 앞 번호 control을 받는다(나눔은 번호를 앞 문단에 남긴다).
  */
 
-export const PARAGRAPH_RUN_CONTENT: ReadonlySet<string> = new Set(['hp:t', 'hp:lineBreak', 'hp:tab'])
+export const PARAGRAPH_RUN_CONTENT: ReadonlySet<string> = new Set(['hp:t', 'hp:lineBreak', 'hp:tab', 'hp:nbSpace', 'hp:fwSpace'])
 
 export type ParagraphStructureBlock = 'PARAGRAPH_HAS_OBJECT' | 'PARAGRAPH_COMPLEX_RUN'
 
@@ -129,7 +129,7 @@ export function paragraphStructureViolation<N>(
 
 /** 글자만 든 subList(글상자 글·메모 본문)가 가질 수 있는 element. viewer decoder와 편집 코어가 같은 규칙을 쓴다. */
 export const PLAIN_SUBLIST_ELEMENTS: ReadonlySet<string> = new Set([
-  'hp:p', 'hp:run', 'hp:t', 'hp:lineBreak', 'hp:tab', 'hp:linesegarray', 'hp:lineseg'
+  'hp:p', 'hp:run', 'hp:t', 'hp:lineBreak', 'hp:tab', 'hp:nbSpace', 'hp:fwSpace', 'hp:linesegarray', 'hp:lineseg'
 ])
 
 /**

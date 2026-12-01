@@ -11,7 +11,7 @@ import { loadGenerator, loadTypeScriptModule, publicFixtureRoot } from './corpus
 
 export const COVERAGE_MARKER = 'HAN_FLOW_EDITING_COVERAGE'
 export const CONTAINERS = ['body', 'tableCell', 'headerFooter', 'note', 'textBox', 'field']
-const INLINE_TEXT_CHILDREN = new Set(['#text', 'hp:tab', 'hp:lineBreak'])
+const INLINE_TEXT_CHILDREN = new Set(['#text', 'hp:tab', 'hp:lineBreak', 'hp:nbSpace', 'hp:fwSpace'])
 const SPECIAL_CONTAINERS = {
   'hp:header': 'headerFooter',
   'hp:footer': 'headerFooter',

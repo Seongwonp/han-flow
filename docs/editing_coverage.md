@@ -257,3 +257,19 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
   (`DECODER_MIXED_INLINE_CONTENT` 835·`NOT_LISTED_*_HAS_UNANCHORED_INLINE` 1,175 run)이다.
 - 두 묶음 12종 모두 안쪽 표 셀에 글자를 넣고 기울임을 준 뒤 Save As한 파일이 한/글 2022에서 원래 쪽 수로 열렸고, 한/글 텍스트에서도 넣은 글자가
   보였다.
+
+## 2026-12-01 — 글자 칸 안의 묶음 빈칸·고정폭 빈칸
+
+- **원인**: 시험지 `.hwp` 변환본의 "혼합 inline" 거부(`DECODER_MIXED_INLINE_CONTENT` 835·`NOT_LISTED_*_HAS_UNANCHORED_INLINE` 1,175 run)는
+  수식이 아니라 `hp:t` 안의 `<hp:nbSpace/>`(1,030개)·`<hp:fwSpace/>`(525개)였다. 편집 코어·decoder는 `hp:t` 안에 줄 바꿈·탭만 받아 그
+  글자 칸과 문단 전체를 읽기 전용으로 두었고, 화면은 두 빈칸을 아예 빼고 그려 낱말이 붙어 보였다.
+- **수정**: 묶음 빈칸을 U+00A0, 고정폭 빈칸을 U+2007로 읽는다(`text_patch.ts` `INLINE_TEXT_CONTROLS`, `viewer_decoder.ts`).
+  지우지 않은 빈칸은 원문 element 그대로 남고, 지운 범위는 실행 취소가 원문 표기로 되돌린다. 문단 나누기(`PARAGRAPH_RUN_CONTENT`)·
+  글자만 든 글상자 판정(`PLAIN_SUBLIST_ELEMENTS`)도 같다. 글자 모양은 글자 칸 안에 글자와 이 inline control(줄 바꿈·탭 포함)만 있으면
+  `splitHwpxTextContent`로 원문 표기를 나눠 바꾼다(전에는 줄 바꿈·탭이 든 글자 칸도 `복합 run`으로 거부).
+- **수치(시험지 5종 변환본)**: text 편집 3,649 → 5,680/5,814 run(62.8% → 97.7%), 글자 가중 39.1% → 99.1%(74,730/75,445자),
+  글자 모양 3,345 → 5,592(96.2%), 문단 모양 2,203 → 2,913/3,267(89.2%), 문단 구조 1,531 → 2,157(66.0%), 표 셀 1,216 → 1,257/1,393, 불일치 0.
+  남은 상위 거부는 표 셀 문단 구조(`TABLE_CELL_STRUCTURE` 544), 글자 칸 없는 문단(`NO_TEXT_NODE` 201), 개체가 든 문단의 Enter
+  (`PARAGRAPH_HAS_OBJECT` 185), 표 구조(41/201)다. 공개 corpus에는 두 빈칸이 없어 수치가 같다.
+- 5종 모두 빈칸이 든 글자 칸 끝에 글자를 넣고 칸 전체를 기울여 Save As한 파일이 한/글 2022에서 원래 쪽 수로 열렸고, 한/글 텍스트에서도
+  넣은 글자가 보였다.
