@@ -302,6 +302,69 @@ describe('viewer shell components', () => {
     expect(markup).toContain('aria-label="HWPX 표 셀 글자 편집"')
   })
 
+  test('셀 안에 다시 든 표(안쪽 표)의 일반 셀은 글자 전용 입력 surface를 받고 셀 선택은 열지 않는다', () => {
+    const sectionPath = 'Contents/section0.xml'
+    const cell = (id: string, paragraph: object, width: number, columnSpan = 1) => ({
+      row: 0,
+      column: 0,
+      rowSpan: 1,
+      columnSpan,
+      width,
+      height: 100,
+      margin: { top: 0, right: 0, bottom: 0, left: 0 },
+      sourceCellId: id,
+      paragraphs: [paragraph]
+    })
+    const inner = {
+      type: 'table' as const,
+      id: 'table-1',
+      rowCount: 1,
+      columnCount: 1,
+      width: 100,
+      repeatHeader: false,
+      rows: [{ cells: [cell('table-1:r0c0', {
+        id: 'inner-p0',
+        paraStyleId: '0',
+        pageBreak: false,
+        layoutHeight: 0,
+        content: [{ type: 'text' as const, text: '안쪽', charStyleId: '0', sourceAnchor: { sectionPath, textNodeId: `${sectionPath}#hp:t:0` } }]
+      }, 100)] }]
+    }
+    const outer = {
+      type: 'table' as const,
+      id: 'table-0',
+      rowCount: 1,
+      columnCount: 1,
+      width: 200,
+      repeatHeader: false,
+      rows: [{ cells: [cell('table-0:r0c0', { id: 'outer-p0', paraStyleId: '0', pageBreak: false, layoutHeight: 0, content: [inner] }, 200)] }]
+    }
+    const document = {
+      page: { width: 1000, height: 1000, margin: { top: 0, right: 0, bottom: 0, left: 0 }, headerOffset: 0, footerOffset: 0 },
+      fonts: {},
+      charStyles: {},
+      paraStyles: {},
+      cellStyles: {},
+      resources: {},
+      diagnostics: [],
+      sections: []
+    }
+    const consoleError = jest.spyOn(console, 'error').mockImplementation((message: unknown, ...rest: unknown[]) => {
+      if (String(message).includes('useLayoutEffect does nothing on the server')) return
+      throw new Error([message, ...rest].map(String).join(' '))
+    })
+    const markup = renderToStaticMarkup(createElement(TableView as any, {
+      table: outer,
+      document,
+      editing: { pending: false, onTableCellSelectionChange: noop }
+    }))
+    consoleError.mockRestore()
+
+    // 바깥 셀(안쪽 표만 든 문단)은 입력 surface가 없고, 안쪽 표의 일반 셀은 글자 전용 surface다.
+    expect(markup.match(/aria-label="HWPX 표 셀 [^"]*"/g)).toEqual(['aria-label="HWPX 표 셀 글자 편집"'])
+    expect(markup).not.toContain('viewer-selectable-table-cell')
+  })
+
   test('status bar는 revision·경고·진행률을 독립적으로 조합한다', () => {
     const markup = renderToStaticMarkup(createElement(ViewerStatusBar, {
       hasDocument: true,

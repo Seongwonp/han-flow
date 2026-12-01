@@ -78,6 +78,15 @@ node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> [--core <@rhwp/core 폴더
 3. **변환본은 원본 bytes를 보존하지 않는다.** source tree 무손실 보장은 변환한 HWPX부터 적용된다. UI는 "HWPX로 변환해 편집"으로
    새 `.hwpx` 저장을 기본으로 하고 원본 `.hwp`는 덮어쓰지 않는다.
 
+## 추가 측정 (같은 날, rhwp 0.9.1)
+
+- **표 안의 표를 연 뒤**: 위 개인 7종의 text run 편집 67.6% → 98.8%, 표 셀 168 → 460/468([편집 coverage](editing_coverage.md)).
+- **변환본 저장**: Han-Flow Save As가 변환본을 저장하지 못했다(크기 0인 deflate entry `Scripts/sourceScripts`를 adm-zip이 압축 data 0 byte로
+  써서 다시 열기 검증 실패). 자체 ZIP 작성기로 고친 뒤 12종 모두 안쪽 표 셀 편집 → Save As → 한/글 2022 열기(쪽 수 같음)를 통과했다.
+- **시험지 `.hwp` 5종**(사용자 제공, 8·20·4·4·20쪽, 470KB–10MB): 변환 5/5, 재로드 쪽 수 같음, 글자 누락 0. 변환본 Han-Flow 편집은
+  text run 3,649/5,814(62.8%), 글자 가중 29,473/75,445(39.1%), 표 구조 41/201. 가장 큰 거부는 수식 등이 글자 사이에 든 혼합 inline
+  (`DECODER_MIXED_INLINE_CONTENT` anchor 없음 835, `NOT_LISTED_PARAGRAPH_HAS_UNANCHORED_INLINE` 1,010, 셀 안 165 run)이다.
+
 ## 확인하지 못한 것 · 다음 단계
 
 - 한/글에서 연 변환본을 화면으로 원본과 나란히 비교하지 않았다(쪽 수만 확인). `forceopen` 옵션으로 열어서 경고 창이 떴는지도 모른다.

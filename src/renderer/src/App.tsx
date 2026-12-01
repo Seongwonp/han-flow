@@ -180,6 +180,8 @@ export function paragraphLineHeight(style: ViewerParaStyle | undefined): Paragra
 
 /** 여백만 지정·최소 줄 간격 문단 안 글자 run의 줄 높이(`ParagraphLineHeight.spanLineHeight`). 다른 문단은 undefined. */
 const ParagraphSpanLineHeight = createContext<string | undefined>(undefined)
+/** 표 셀 안에 다시 든 표(안쪽 표)를 그리는 중인지. 안쪽 표 셀은 글자 전용(`'text'`)으로만 편집한다(`editing_capability.ts`와 같은 규칙). */
+const NestedTableContext = createContext(false)
 
 export function cellFragmentKey(tableId: string, cell: ViewerTableCell): string {
   const fragment = cell.splitTop ? (cell.splitBottom ? 'tb' : 't') : (cell.splitBottom ? 'b' : 'full')
@@ -1676,6 +1678,7 @@ export function TableView({
   measurable?: boolean
   editing?: ParagraphEditingProps
 }) {
+  const nested = useContext(NestedTableContext)
   const columnWidths = Array.from({ length: table.columnCount }, () => 0)
   const candidates = table.rows.flatMap((row) => row.cells).sort((a, b) => a.columnSpan - b.columnSpan)
   candidates.forEach((cell) => {
@@ -1688,7 +1691,7 @@ export function TableView({
   const resolvedWidths = columnWidths.map((width) => width || fallback)
   const totalWidth = resolvedWidths.reduce((sum, width) => sum + width, 0)
   const pageBodyHeight = cellHeightLimit(table, document.page ? document.page.height - document.page.margin.top - document.page.margin.bottom : undefined)
-  return <table className="viewer-table" style={{ width: table.width ? hwpUnitToCssPx(table.width) : '100%' }}><colgroup>{resolvedWidths.map((width, index) => <col key={index} style={{ width: `${(width / totalWidth) * 100}%` }} />)}</colgroup><tbody>{table.rows.map((row, rowIndex) => <tr data-measure-row-id={measurable ? `${table.id}:r${row.cells[0]?.row ?? rowIndex}` : undefined} key={`${table.id}:r${rowIndex}`}>{row.cells.map((cell) => {
+  return <table className="viewer-table" style={{ width: table.width ? hwpUnitToCssPx(table.width) : '100%' }}><colgroup>{resolvedWidths.map((width, index) => <col key={index} style={{ width: `${(width / totalWidth) * 100}%` }} />)}</colgroup><tbody><NestedTableContext.Provider value={true}>{table.rows.map((row, rowIndex) => <tr data-measure-row-id={measurable ? `${table.id}:r${row.cells[0]?.row ?? rowIndex}` : undefined} key={`${table.id}:r${rowIndex}`}>{row.cells.map((cell) => {
     const style = cell.borderFillId ? document.cellStyles[cell.borderFillId] : undefined
     const fragmented = cell.splitTop || cell.splitBottom
     const minimumHeight = cellMinimumHeight(cell, pageBodyHeight)
@@ -1696,11 +1699,16 @@ export function TableView({
     const cellFrame = containerObjectFrame(cell.width, cell.height, cell.margin)
     const cellObjects = hasContainerPageObjects(cell.paragraphs)
     const cellRangeScope = tableCellRangeScope(table.id, cell)
-    const cellSelection = editing && !measurable
+    // 안쪽 표는 셀 선택(병합·분할)과 행·열·셀 모양 command를 열지 않는다.
+    const cellSelection = editing && !measurable && !nested
       ? selectableMergedTableCell(table, cell)
       : undefined
     const selected = equalTableCellSelections(cellSelection, editing?.tableCellSelection)
-    const cellMode = editing ? tableCellEditingMode(cell, measurable) : undefined
+    const cellMode = !editing
+      ? undefined
+      : nested
+        ? tableCellEditingMode(cell, measurable) && 'text'
+        : tableCellEditingMode(cell, measurable)
     const cellStructure = cellMode === 'structure' && cellRangeScope
       ? cellParagraphStructure(cell.paragraphs, cellRangeScope)
       : undefined
@@ -1763,7 +1771,8 @@ export function TableView({
               allowParagraphMergePrevious: paragraphIndex > 0,
               allowParagraphMergeNext: paragraphIndex < cell.paragraphs.length - 1
             }
-          : cellMode === 'text' && editing
+          // 글자 전용 셀과, 안쪽 표가 든 셀 문단(문단 자체는 입력 surface가 되지 않고 안쪽 표 셀에 편집 props만 넘긴다).
+          : editing && (cellMode === 'text' || (!measurable && paragraph.content.some((item) => item.type === 'table')))
             ? {
                 ...editing,
                 surfaceLabel: tableCellParagraphLabel(paragraphIndex, cell.paragraphs.length, true),
@@ -1781,7 +1790,7 @@ export function TableView({
             : undefined
       }
     />)}</td>
-  })}</tr>)}</tbody></table>
+  })}</tr>)}</NestedTableContext.Provider></tbody></table>
 }
 
 function FixedPageView({

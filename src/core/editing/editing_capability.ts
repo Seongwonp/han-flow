@@ -14,7 +14,8 @@ import { isSurrogateBoundarySafe } from './xml_scan'
 
 /**
  * - `TOP_LEVEL_TEXT`: 구역 본문 문단(표만 든 문단의 표 앞·뒤 글자 포함)
- * - `TABLE_CELL_TEXT`: 최상위 표의 셀 문단
+ * - `TABLE_CELL_TEXT`: 표 셀 문단. 최상위 표의 셀과 셀 안에 다시 든 표(안쪽 표, 깊이 무관)의 셀. 안쪽 표 셀은 글자 입력·삭제·치환과
+ *   글자·문단 모양만 허용한다(`cellStructureEditable` false, 범위는 문단 하나)
  * - `NOTE_TEXT`: 쪽 아래 각주와 구역 끝 미주 목록의 본문 문단
  * - `HEADER_FOOTER_TEXT`: 머리말·꼬리말 문단
  * - `TEXT_BOX_TEXT`: 글자만 든 글상자(도형 글 `hp:drawText`) 문단
@@ -335,25 +336,30 @@ function isStructureEditableCell(cell: ViewerTableCell, paragraphTexts: Readonly
   )
 }
 
-function tableContexts(table: ViewerTable, sectionPath: string): EditingAnchorContext[] {
+/**
+ * 표 셀 문단의 글자 anchor. 셀 문단에 든 안쪽 표는 그 문단 바로 뒤에 같은 규칙으로 센다(`nested`). 안쪽 표 셀은 구조 command
+ * (행·열·병합·분할·셀 모양·문단 나눔)를 열지 않는다.
+ */
+function tableContexts(table: ViewerTable, sectionPath: string, nested = false): EditingAnchorContext[] {
   return table.rows.flatMap((row) => row.cells.flatMap((cell) => {
     // 쪽을 넘어 나뉜 셀 조각은 layout 단계에서만 생기며 조각 사이 caret·선택 복원을 검증하지 않았으므로 제외한다.
     if (cell.splitTop || cell.splitBottom || !cell.paragraphs.length) return []
     const cellScope = `${sectionPath}:table-cell:${cell.sourceCellId ?? `${table.id}:r${cell.row}c${cell.column}`}`
     const paragraphTexts = cell.paragraphs.map(editableTexts)
-    const cellStructureEditable = isStructureEditableCell(cell, paragraphTexts)
+    const cellStructureEditable = !nested && isStructureEditableCell(cell, paragraphTexts)
     const paragraphScope = (paragraph: ViewerParagraph) => `${cellScope}:paragraph:${paragraph.id}`
     // 구조 편집이 되는 셀 안에서도 개체가 든 문단은 문단 나눔·병합·여러 문단 범위에서 빠진다.
     const structure = cellStructureEditable ? cellParagraphStructure(cell.paragraphs, cellScope) : undefined
     return cell.paragraphs.flatMap((paragraph, index) => {
       const texts = paragraphTexts[index]
-      if (!texts) return []
+      const inner = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath, true) : [])
+      if (!texts) return inner
       // 구조 편집이 안 되는 셀은 문단 사이 치환(문단 fragment patch)이 거부되므로 선택 범위를 문단 하나로 묶는다.
       const rangeScope = structure?.[index].rangeScope ?? paragraphScope(paragraph)
-      return paragraphContexts(paragraph, texts, 'TABLE_CELL_TEXT', rangeScope, {
+      return [...paragraphContexts(paragraph, texts, 'TABLE_CELL_TEXT', rangeScope, {
         cellStyleId: cell.borderFillId,
         cellStructureEditable
-      }, structure?.[index].gate)
+      }, structure?.[index].gate), ...inner]
     })
   }))
 }
@@ -649,7 +655,7 @@ export function editingCapabilities(
   const sameParagraph = anchor.paragraphId === focus.paragraphId
   const emptyParagraph = anchor.emptyParagraph === true || focus.emptyParagraph === true
   // 글자·문단 모양은 본문, 표 셀(병합·머리글 셀 포함), 각주·미주·머리말·꼬리말·글상자 문단 모두 같은 run·문단 조건만 본다.
-  // 목록에 오르는 표 셀은 최상위 표의 직속 셀뿐이라 셀 안에 다시 든 표는 여기까지 오지 않는다.
+  // 셀 안에 다시 든 표(안쪽 표)의 셀도 같다(모양 patch가 표 셀 문단을 깊이와 상관없이 받는다).
   // 빈 문단은 글자 run이 아직 없으므로 첫 입력 전에는 문단 모양만 연다. 메모 본문은 글자와 글자·문단 모양만,
   // 표가 든 본문 문단은 글자와(표 앞·뒤 caret이 아니면) 문단 모양만 연다.
   const characterStyle = (): EditingCapabilityState => {

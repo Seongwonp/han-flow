@@ -196,7 +196,7 @@ function locateTextStyleContext(
 }
 
 const STYLE_SCOPE_MESSAGE =
-  '글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.'
+  '글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.'
 
 /** 글자만 든 subList 판정용 접근자(viewer decoder의 `isPlainTextSubList`와 같은 규칙 `isPlainSubList`). */
 const plainSubListAccess = (tree: SourceTree) => ({
@@ -223,19 +223,29 @@ function isStyleEditableParagraph(tree: SourceTree, paragraph: SourceElement): b
   if (scope.parent?.name === 'hp:fieldBegin') {
     return getSourceAttribute(tree, scope.parent, 'type') === 'MEMO' && isPlainSubList<SourceNode>(scope, plainSubListAccess(tree))
   }
+  return isTableCellParagraphScope(scope)
+}
+
+/**
+ * 표 셀 문단의 subList인지. 표를 품은 문단이 본문 문단이거나, 다시 표 셀 문단(안쪽 표, 깊이 무관)이어야 한다. 글상자·머리말 등
+ * 다른 subList 안의 표 셀은 받지 않는다.
+ */
+function isTableCellParagraphScope(scope: SourceElement): boolean {
   const cell = scope.parent
   const row = cell?.parent
   const table = row?.parent
   const hostRun = table?.parent
   const hostParagraph = hostRun?.parent
-  return (
-    cell?.name === 'hp:tc' &&
-    row?.name === 'hp:tr' &&
-    table?.name === 'hp:tbl' &&
-    hostRun?.name === 'hp:run' &&
-    hostParagraph?.name === 'hp:p' &&
-    hostParagraph.parent?.name === 'hs:sec'
-  )
+  if (
+    cell?.name !== 'hp:tc' ||
+    row?.name !== 'hp:tr' ||
+    table?.name !== 'hp:tbl' ||
+    hostRun?.name !== 'hp:run' ||
+    hostParagraph?.name !== 'hp:p'
+  ) return false
+  const hostScope = hostParagraph.parent
+  if (hostScope?.name === 'hs:sec') return true
+  return hostScope?.name === 'hp:subList' && isTableCellParagraphScope(hostScope)
 }
 
 /** 글자 모양은 run, 문단 모양은 문단의 reference attribute를 바꾼다. 글자 모양 context에는 언제나 run이 있다. */

@@ -15,7 +15,7 @@ const sectionPath = 'Contents/section0.xml'
 const headerPath = 'Contents/header.xml'
 
 // images-rowspan fixture의 merged-table: 머리글 행(H1, H2), rowSpan=2 병합 셀(R), 일반 셀(A, B).
-// 셀 글자를 여러 글자로 늘려 부분 선택을 확인하고, B 셀에는 표를 하나 더 넣어 셀 안 표가 계속 거부되는지 본다.
+// 셀 글자를 여러 글자로 늘려 부분 선택을 확인하고, B 셀에는 표를 하나 더 넣어 셀 안 표(안쪽 표)도 편집되는지 본다.
 function createFixture(directory: string): string {
   const path = createCompatibilityHwpx(directory, 'table-cell-style.hwpx')
   const zip = new AdmZip(path)
@@ -203,28 +203,37 @@ describe('표 셀 안 글자·문단 모양', () => {
     expect(history.package.readEntry(sectionPath).toString('utf8')).toBe(xml)
   })
 
-  test('셀 안에 다시 든 표의 문단은 글자·문단 모양 모두 거부하고 바깥 셀 문단은 허용한다', async () => {
-    const { source, anchor } = await open()
+  test('셀 안에 다시 든 표(안쪽 표)의 문단도 글자·문단 모양을 바꾸고, 구조 command는 열지 않는다', async () => {
+    const { source, anchor, section, header } = await open()
     const inner = anchor('안쪽')
-    for (const apply of [
-      () => applyCharacterStyleCommand(source, { type: 'apply-character-style', sectionPath, textNodeId: inner.textNodeId, bold: false }),
-      () => applyParagraphStyleCommand(source, { type: 'apply-paragraph-style', sectionPath, textNodeId: inner.textNodeId, align: 'RIGHT' })
-    ]) {
-      expect(apply).toThrow(HwpxEditConflictError)
-      expect(apply).toThrow('최상위 표 셀 직속 문단')
-    }
+    const history = new HwpxEditHistory(source)
+    const italic: EditCommand = { type: 'apply-character-style', sectionPath, textNodeId: inner.textNodeId, italic: true }
+    history.commit(transaction(source, italic, caret(inner.textNodeId, 0, 2)))
+    const moved = history.selection!
+    const align: EditCommand = { type: 'apply-paragraph-style', sectionPath, textNodeId: moved.focusTextNodeId, align: 'RIGHT' }
+    history.commit(transaction(history.package, align, moved))
+    const xml = history.package.readEntry(sectionPath).toString('utf8')
+    expect(xml).toContain('id="nested-table"')
+    expect(xml).not.toContain('<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>안쪽</hp:t>')
+    history.undo()
+    history.undo()
+    expect(history.package.readEntry(sectionPath)).toEqual(section)
+    expect(history.package.readEntry(headerPath)).toEqual(header)
     expect(applyCharacterStyleCommand(source, {
       type: 'apply-character-style',
       sectionPath,
       textNodeId: anchor('바깥').textNodeId,
-      bold: false
+      italic: true
     }).changed).toBe(true)
 
-    // decoder·capability도 셀 안 표의 text를 편집 대상으로 내놓지 않는다.
+    // capability는 안쪽 표 셀 글자를 글자·글자 모양·문단 모양만 열고 문단 나눔·셀 모양은 막는다.
     const document = await decodeViewerDocument(source)
-    expect(editingCapabilities(document, caret(inner.textNodeId, 0)).selection).toEqual({
-      available: false,
-      reason: 'STALE_SELECTION'
-    })
+    const capability = editingCapabilities(document, caret(inner.textNodeId, 0))
+    expect(capability.text).toEqual({ available: true })
+    expect(capability.characterStyle).toEqual({ available: true })
+    expect(capability.paragraphStyle).toEqual({ available: true })
+    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    expect(capability.cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    expect(capability.focus).toMatchObject({ structure: 'TABLE_CELL_TEXT', cellStructureEditable: false, text: '안쪽' })
   })
 })

@@ -13,6 +13,8 @@ import {
   validateHwpxSourceEntryMetadata
 } from '../../src/core/parser/source_package'
 import { HwpxPackageReader } from '../../src/core/parser/package_reader'
+import { writeZip } from '../../src/core/parser/zip_writer'
+import { saveHwpxAs } from '../../src/core/editing/save_as'
 import {
   createRoundTripHwpx,
   roundTripSentinels
@@ -112,6 +114,34 @@ describe('HwpxSourcePackage', () => {
     ['file/', 'file']
   ] as const)('안전하지 않은 entry 경로를 거부한다: %s', (path, type) => {
     expect(() => validateHwpxEntryPath(path, type)).toThrow('안전하지 않은 HWPX package')
+  })
+
+  test('크기 0인 deflate·저장 entry도 올바른 ZIP으로 쓰고 Save As 검증을 통과한다', async () => {
+    // rhwp가 HWP를 변환한 HWPX에는 크기 0인 deflate entry(`Scripts/sourceScripts`)가 있다. adm-zip 0.6은 이것을 압축 data
+    // 0 byte로 써서 저장 검증의 streaming 압축 해제가 실패했다.
+    const source = await HwpxSourcePackage.open(createRoundTripHwpx(directory))
+    const entries = source.listEntries().map((entry) => ({
+      ...entry,
+      bytes: entry.type === 'file' ? source.readEntry(entry.path) : Buffer.alloc(0)
+    }))
+    entries.push(
+      { path: 'Scripts/sourceScripts', type: 'file', compressionMethod: 8, crc32: 0, uncompressedSize: 0, bytes: Buffer.alloc(0) },
+      { path: 'Scripts/empty-stored', type: 'file', compressionMethod: 0, crc32: 0, uncompressedSize: 0, bytes: Buffer.alloc(0) }
+    )
+    const input = join(directory, 'empty-entries.hwpx')
+    writeFileSync(input, writeZip(entries))
+    const opened = await HwpxSourcePackage.open(input)
+    expect(opened.readEntry('Scripts/sourceScripts').length).toBe(0)
+
+    // toBuffer 결과를 streaming reader로 끝까지 읽는다(Save As 검증과 같은 reader).
+    const rewritten = join(directory, 'empty-entries-rewritten.hwpx')
+    writeFileSync(rewritten, opened.toBuffer())
+    const reader = await HwpxPackageReader.open(rewritten)
+    expect((await reader.index()).sectionPaths).toContain('Contents/section0.xml')
+
+    const saved = await saveHwpxAs(opened, join(directory, 'empty-entries-saved.hwpx'))
+    const reopened = await HwpxSourcePackage.open(saved.destinationPath)
+    expect(reopened.listEntries()).toEqual(opened.listEntries())
   })
 
   test('중복 entry와 미지원 압축 방식을 metadata 단계에서 거부한다', () => {

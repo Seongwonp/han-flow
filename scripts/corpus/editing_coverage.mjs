@@ -203,6 +203,8 @@ function listingExclusions(document) {
     for (const row of table.rows) {
       for (const cell of row.cells) {
         for (const paragraph of cell.paragraphs) {
+          // 셀 안에 다시 든 표(안쪽 표)의 셀도 같은 규칙이다(2026-12-01부터 capability가 연다). 바깥 문단 표시보다 먼저 센다.
+          for (const item of paragraph.content) if (item.type === 'table') topLevelTable(item)
           mark(paragraph, cell.splitTop || cell.splitBottom ? 'CELL_SPLIT' : paragraphExclusion(paragraph, 'CELL_') ?? 'UNKNOWN')
         }
       }

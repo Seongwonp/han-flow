@@ -249,12 +249,12 @@
   "122 partial-bold": "unchanged"
  },
  "ext-hwpxlib-table-scores": {
-  "0 bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
-  "0 italic-underline-size-color": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
-  "0 align": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
-  "0 spacing": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
+  "0 bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
+  "0 italic-underline-size-color": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
+  "0 align": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
+  "0 spacing": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "0 cell": "! HwpxEditConflictError: 표 셀 모양은 일반 body 셀에서만 편집할 수 있습니다.",
-  "0 partial-bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 최상위 표 셀 직속 문단, 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
+  "0 partial-bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "6 bold": "Contents/header.xml,Contents/section0.xml bd3890b33a892a258ec54ec068c533bd7176ed8613892824e2ba3f9e9184a378",
   "6 italic-underline-size-color": "Contents/header.xml,Contents/section0.xml 97d22afb7e5c24e7b8dbce2c11a88719ddd2a6213fbfcece95489b29e5d7fd61",
   "6 align": "unchanged",

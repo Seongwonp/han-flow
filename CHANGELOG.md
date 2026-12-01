@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 셀 안에 다시 든 표(안쪽 표)의 글자 편집, 빈 deflate entry 저장
+
+- 안쪽 표(깊이 무관) 셀의 글자 입력·삭제·치환과 글자·문단 모양·각주 넣기를 엶(`editing_capability.ts`·`style_patch.ts`·`App.tsx`). Enter·행·열·병합·분할·셀 모양은 막음. 개인 `.hwp` 7종 변환본 text 편집 67.6% → 98.8%, 표 셀 168 → 460/468([docs/editing_coverage.md](docs/editing_coverage.md))
+- Save As가 크기 0인 deflate entry를 압축 data 0 byte로 써서(adm-zip 0.6) 다시 열기 검증이 "unexpected end of file"로 실패하던 문제: `HwpxSourcePackage.toBuffer`를 자체 ZIP 작성기(`zip_writer.ts`)로 바꿈. rhwp로 변환한 HWPX(빈 `Scripts/sourceScripts`)가 저장되지 않았음
+- 시험지 `.hwp` 5종 변환 측정 추가: 글자 누락 0·쪽 수 같음, 남은 최대 병목은 수식 등이 섞인 혼합 inline
+
 ### rhwp 0.9.1
 
 - `@rhwp/core` 0.7.19 → 0.9.1. 개인 `.hwp` 7종·공개 합성 1종에서 쪽 수·용지 정보 같음, SVG 보안 검사 통과, SVG 글자는 0.7.19가 빠뜨리던 글자가 더 그려짐(문서당 0–310자). `exportHwpx()` 글자 누락 0([docs/hwp_to_hwpx_spike.md](docs/hwp_to_hwpx_spike.md)). 대가: WASM 7.0 → 27.9MB(Windows 앱 384 → 409MB, asar 16.7 → 37.9MB), Node 측정 쪽 SVG 그리기 2–3배·parse 수 배 느림(문서당 수십–수백 ms)

@@ -1,6 +1,6 @@
-import AdmZip from 'adm-zip'
 import * as zlib from 'zlib'
 import { openHwpxZipDirectory, readEntryBounded } from './bounded_entry'
+import { writeZip } from './zip_writer'
 import { parseOrderedXml } from './ordered_xml'
 import type { OrderedXmlNode } from './ordered_xml'
 import type { HwpxPackageIndex, HwpxReadablePackage } from './package_reader'
@@ -207,11 +207,6 @@ export class HwpxSourcePackage implements HwpxReadablePackage {
   }
 
   toBuffer(): Buffer {
-    const zip = new AdmZip(undefined, { noSort: true })
-    for (const sourceEntry of this.sourceEntries) {
-      const entry = zip.addFile(sourceEntry.path, Buffer.from(sourceEntry.bytes))
-      entry.header.method = sourceEntry.compressionMethod
-    }
-    return zip.toBuffer()
+    return writeZip(this.sourceEntries)
   }
 }

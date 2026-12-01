@@ -240,3 +240,20 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
   화면 capability가 표 문단 정책으로 막는다. 다른 지표는 2026-10-20 2차와 같다.
 - 실제 `.hwp` 7종을 변환한 HWPX([HWP → HWPX 변환 spike](hwp_to_hwpx_spike.md))에서 `복합 run`은 17 run뿐이고, 표 안의 표
   (`NOT_LISTED_NESTED_TABLE`)가 text run의 31%를 막는다. 공개 소형 표본의 순위는 실제 문서 분포와 다르다.
+
+## 2026-12-01 — 셀 안에 다시 든 표(안쪽 표)의 글자
+
+- **capability**(`editing_capability.ts` `tableContexts`): 표 셀 문단에 든 표를 같은 규칙으로 따라 들어가(깊이 무관) 안쪽 표 셀의 글자
+  anchor를 `TABLE_CELL_TEXT`·`cellStructureEditable: false`로 연다. 글자 입력·삭제·치환, 글자·문단 모양, 각주·미주 넣기는 열고 Enter·
+  병합·행·열·셀 모양은 `TABLE_CELL_STRUCTURE`로 막는다. 범위는 문단 하나다.
+- **모양 patch**(`style_patch.ts` `isTableCellParagraphScope`): 표를 품은 문단이 본문 문단이거나 다시 표 셀 문단이면 받는다. 글자 patch·
+  각주 patch·복구 replay 검사는 전부터 깊이와 상관없이 받았다.
+- **화면**(`App.tsx` `TableView`): 안쪽 표 셀은 글자 전용 입력 surface(`'text'`)이고 셀 선택(병합·분할)은 열지 않는다. 안쪽 표만 든
+  바깥 셀 문단도 안쪽 표에 편집 props를 넘긴다(전에는 바깥 셀에 글자 문단이 없으면 안쪽 표까지 읽기 전용이었다).
+- **측정 도구**: `listingExclusions`가 안쪽 표 셀을 바깥 셀과 같은 규칙으로 센다. 공개 corpus에는 안쪽 표가 없어 수치가 같다.
+- **실제 문서**: 개인 `.hwp` 7종의 변환본([HWP → HWPX 변환 spike](hwp_to_hwpx_spike.md))에서 text 편집 653 → 954/966 run(67.6% → 98.8%),
+  글자 모양 635 → 935(96.8%), 문단 모양 561 → 855/901(94.9%), 표 셀 168 → 460/468, 불일치 0. 시험지 `.hwp` 5종(사용자 제공, 본문 미기록)은
+  text 편집 3,649/5,814 run(62.8%), 글자 가중 39.1%이고, 남은 최대 거부는 수식 등이 글자 사이에 든 혼합 inline
+  (`DECODER_MIXED_INLINE_CONTENT` 835·`NOT_LISTED_*_HAS_UNANCHORED_INLINE` 1,175 run)이다.
+- 두 묶음 12종 모두 안쪽 표 셀에 글자를 넣고 기울임을 준 뒤 Save As한 파일이 한/글 2022에서 원래 쪽 수로 열렸고, 한/글 텍스트에서도 넣은 글자가
+  보였다.
