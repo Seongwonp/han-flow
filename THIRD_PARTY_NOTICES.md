@@ -39,7 +39,10 @@ MIT 라이선스 원문은 macOS 앱의
   (`src/core/document/equation_symbols.ts`), 토큰 나누기·붙여 쓴 명령 분리·첨자 operand 규칙(`src/core/document/equation_script.ts`)
 - 출처: rhwp `src/renderer/equation/symbols.rs`·`tokenizer.rs`·`parser.rs`
   (https://github.com/edwardkim/rhwp, commit `1a76570e833917d15817415a53c09ad61ab3203f`, v0.8.7). 표는 옮겨 적고 일부 이름을 더했으며,
-  해석기·MathML 생성은 TypeScript로 새로 작성
+  해석기·MathML 생성은 TypeScript로 새로 작성. 붙여 쓴 부호 쌍(`+-`·`-+`·`<-`), `NOT`(다음 요소 하나만 부정), 붙여 쓴 Unicode
+  연산 기호·그리스 이름 분리, 백슬래시 한 글자 토큰과 정체 전환, `rm`·`it` 지속과 `bold` 한 요소 적용, 여는 중괄호 없는 `}` 무시
+  규칙은 rhwp main `981ce66b`(v0.9.1)의 `tokenizer.rs`·`document_script.rs`·`brace_recovery.rs`·`parser_commands.rs`·
+  `parser_negation.rs`·`symbols.rs`를 참고
 - 저작권: Copyright (c) 2025–2026 Edward Kim
 - 라이선스: MIT(위 `@rhwp/core`와 같은 원문 `rhwp-MIT.txt`)
 

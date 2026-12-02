@@ -69,9 +69,9 @@ describe('한컴 수식 script 해석', () => {
     ['x  y', `<mrow>${it_('x')}<mo>|</mo>${it_('y')}</mrow>`],
     // 함수 이름은 로마체이고 뒤에 작은 공백
     ['sin x + log_2 y + cos^2 theta', `<mrow><mrow><mi>sin</mi><mspace width="0.17em"/></mrow>${it_('x')}<mo>+</mo><mrow><msub><mi>log</mi><mn>2</mn></msub><mspace width="0.17em"/></mrow>${it_('y')}<mo>+</mo><mrow><msup><mi>cos</mi><mn>2</mn></msup><mspace width="0.17em"/></mrow><mi>θ</mi></mrow>`],
-    // 글꼴: 묶음 끝까지 이어지고 묶음이 끝나면 돌아간다. 붙여 쓴 rmK도 나눈다.
+    // 글꼴: rm·it는 다음 전환까지 이어진다(묶음이 끝나도). 붙여 쓴 rmK도 나눈다.
     ['rm abc it def bold G', `<mrow><mi>abc</mi>${it_('def')}<mi class="eq-bold">G</mi></mrow>`],
-    ['{rm m} s', `<mrow><mi>m</mi>${it_('s')}</mrow>`],
+    ['{rm m} s', '<mrow><mi>m</mi><mi>s</mi></mrow>'],
     ['rmK', '<mi>K</mi>'],
     ['bold 1', '<mn class="eq-bold">1</mn>'],
     // 공백·따옴표 글·한글
@@ -79,7 +79,40 @@ describe('한컴 수식 script 해석', () => {
     ['"단, x>0" 일 때', '<mrow><mtext>단, x&gt;0</mtext><mtext>일</mtext><mtext>때</mtext></mrow>'],
     // 장식
     ['hat a + bar b + vec v + under u', `<mrow><mover accent="true">${it_('a')}<mo class="eq-accent">^</mo></mover><mo>+</mo><mover accent="true">${it_('b')}<mo class="eq-accent">¯</mo></mover><mo>+</mo><mover accent="true">${it_('v')}<mo class="eq-accent">→</mo></mover><mo>+</mo><munder accentunder="true">${it_('u')}<mo class="eq-accent">_</mo></munder></mrow>`],
-    ['COLOR{255,0,0}{x}', `<mrow data-eq-color="#ff0000">${it_('x')}</mrow>`]
+    ['COLOR{255,0,0}{x}', `<mrow data-eq-color="#ff0000">${it_('x')}</mrow>`],
+    // 붙여 쓴 부호 쌍과 왼쪽 화살표: +-는 ±, -+는 ∓, +->는 ±와 >, <-는 ←.
+    ['a+-b', `<mrow>${it_('a')}<mo>±</mo>${it_('b')}</mrow>`],
+    ['a-+b', `<mrow>${it_('a')}<mo>∓</mo>${it_('b')}</mrow>`],
+    ['a+->b', `<mrow>${it_('a')}<mo>±</mo><mo>&gt;</mo>${it_('b')}</mrow>`],
+    ['a<-b', `<mrow>${it_('a')}<mo>←</mo>${it_('b')}</mrow>`],
+    // NOT: 다음 요소 하나만 부정한다. 미리 합성된 부정 기호가 있으면 그 글자, 없으면 U+0338을 덧씌운다.
+    ['a NOT = b', `<mrow>${it_('a')}<mo>≠</mo>${it_('b')}</mrow>`],
+    ['x NOT in A', `<mrow>${it_('x')}<mo>∉</mo>${it_('A')}</mrow>`],
+    ['NOT x', '<mi class="eq-it">x\u0338</mi>'],
+    // 여러 글자 단어·숫자·한글은 첫 글자만 긋고 나머지는 다음 요소로 남는다(뒤 첨자는 나머지에 붙는다).
+    ['NOT abc^2', `<mrow><mi class="eq-it">a\u0338</mi><msup>${it_('bc')}<mn>2</mn></msup></mrow>`],
+    ['NOT 123', '<mrow><mn>1\u0338</mn><mn>23</mn></mrow>'],
+    ['NOT 가나', '<mrow><mtext>가\u0338</mtext><mtext>나</mtext></mrow>'],
+    // NOT {는 여는 중괄호를 긋고 묶음은 그대로 읽는다. 끝·닫는 중괄호 앞의 NOT은 아무것도 긋지 않는다.
+    ['NOT {a+b}', `<mrow><mo>{\u0338</mo><mrow>${it_('a')}<mo>+</mo>${it_('b')}</mrow></mrow>`],
+    ['x NOT', it_('x')],
+    ['{x NOT} y', `<mrow>${it_('x')}${it_('y')}</mrow>`],
+    // 영문·한글에 붙은 Unicode 연산 기호는 따로 떼어 연산자로 읽는다.
+    ['a≤b', `<mrow>${it_('a')}<mo>≤</mo>${it_('b')}</mrow>`],
+    ['가×나', '<mrow><mtext>가</mtext><mo>×</mo><mtext>나</mtext></mrow>'],
+    ['∴x≠y', `<mrow><mo>∴</mo>${it_('x')}<mo>≠</mo>${it_('y')}</mrow>`],
+    // 백슬래시: \\·\#은 줄 바꿈, \{·\}는 중괄호, \|는 막대, \단어는 정체 글자이고 정체는 it까지 이어진다.
+    ['x \\\\ y', `<mtable class="eq-lines"><mtr><mtd class="eq-left">${it_('x')}</mtd></mtr><mtr><mtd class="eq-left">${it_('y')}</mtd></mtr></mtable>`],
+    ['x \\# y', `<mtable class="eq-lines"><mtr><mtd class="eq-left">${it_('x')}</mtd></mtr><mtr><mtd class="eq-left">${it_('y')}</mtd></mtr></mtable>`],
+    ['left \\{ a right \\}', `<mrow>${fence('{')}${it_('a')}${fence('}')}</mrow>`],
+    ['a \\| b', `<mrow>${it_('a')}<mo>|</mo>${it_('b')}</mrow>`],
+    ['\\sin x + y it z', `<mrow><mtext>sin</mtext><mi>x</mi><mo>+</mo><mi>y</mi>${it_('z')}</mrow>`],
+    ['\\frac{a}{b}', '<mrow><mtext>frac</mtext><mi>a</mi><mi>b</mi></mrow>'],
+    // rm·it는 묶음 끝을 넘어 이어지고, bold는 다음 요소 하나에만 붙는다.
+    ['x^{rm d} y', `<mrow><msup>${it_('x')}<mi>d</mi></msup><mi>y</mi></mrow>`],
+    ['bold a b', `<mrow><mi class="eq-bold">a</mi>${it_('b')}</mrow>`],
+    // 여는 중괄호 없는 닫는 중괄호는 무시한다.
+    ['a} + b', `<mrow>${it_('a')}<mo>+</mo>${it_('b')}</mrow>`]
   ])('%s', (script, expected) => {
     expect(mml(script)).toBe(expected)
   })
@@ -105,11 +138,11 @@ describe('한컴 수식 script 해석', () => {
   test.each([
     ['x over', '분모'],
     ['{a', '닫는 중괄호'],
-    ['a}', '닫는 중괄호'],
     ['left ( a', 'right'],
     ['longdiv {3}{12}{4}', 'longdiv'],
     ['ladder{a}', 'ladder'],
-    ['\\frac{a}{b}', 'LaTeX'],
+    ['a \\, b', 'LaTeX'],
+    ['NOT sqrt x', 'NOT'],
     ['"unterminated', '따옴표'],
     ['', '비어'],
     ['   ', '비어'],
@@ -128,7 +161,8 @@ describe('한컴 수식 script 해석', () => {
     expect(tokenizeEquation('a<=b -> c >>> d').map((token) => token.value)).toEqual(['a', '<=', 'b', '->', 'c', '>>>', 'd', ''])
     expect(tokenizeEquation('x_k=1').map((token) => [token.value, token.spaceBefore])).toEqual([['x', false], ['_', false], ['k', false], ['=', false], ['1', false], ['', false]])
     expect(tokenizeEquation('tanx 3.14 한글값').map((token) => [token.type, token.value])).toEqual([['word', 'tan'], ['word', 'x'], ['number', '3.14'], ['text', '한글값'], ['eof', '']])
-    expect(tokenizeEquation('overlap alphabet').map((token) => token.value)).toEqual(['overlap', 'alphabet', ''])
+    // 붙여 쓴 그리스 문자 이름도 앞에서 떼어 낸다.
+    expect(tokenizeEquation('overlap alphabet alphabeta pix').map((token) => token.value)).toEqual(['overlap', 'alpha', 'bet', 'alpha', 'beta', 'pi', 'x', ''])
   })
 
   test('아주 긴 script는 해석하지 않는다', () => {

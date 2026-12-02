@@ -1,4 +1,7 @@
-import { DECORATIONS, EQUATION_PUA, isEquationFunction, lookupEquationSymbol } from './equation_symbols'
+import {
+  DECORATIONS, EQUATION_PUA, MAX_SYMBOL_NAME_LENGTH, UNICODE_OPERATOR_SYMBOLS, isEquationFunction, isGreekSymbolName,
+  lookupEquationSymbol
+} from './equation_symbols'
 
 /**
  * 한컴 수식 script(`hp:equation/hp:script`, 수식 버전 6.0)를 MathML 나무로 바꾼다.
@@ -7,9 +10,13 @@ import { DECORATIONS, EQUATION_PUA, isEquationFunction, lookupEquationSymbol } f
  * `matrix`·`pmatrix`·`bmatrix`·`dmatrix`(칸 `&`, 줄 `#`), `cases`, `pile`·`lpile`·`rpile`, `eqalign`, `sum`·`int`·`prod`·`lim`과
  * `from`·`to`(또는 `_`·`^`) 한계, 그리스 문자·기호 이름, 글꼴(`rm`·`it`·`bold`), 공백(`~`·`` ` ``), 따옴표 글, 중괄호 묶음을 읽는다.
  * 토큰 나누기·붙여 쓴 명령 분리·첨자 operand 규칙은 rhwp `src/renderer/equation/tokenizer.rs`·`parser.rs`
- * (https://github.com/edwardkim/rhwp, commit `1a76570e`, MIT)를 참고했다. 고지는 THIRD_PARTY_NOTICES.md에 있다.
+ * (https://github.com/edwardkim/rhwp, commit `1a76570e`, MIT)를 참고했다. 붙여 쓴 부호 쌍(`+-`·`-+`·`<-`), `NOT`(다음 요소
+ * 하나만 부정), 붙여 쓴 Unicode 연산 기호·그리스 이름 분리, 백슬래시 한 글자 토큰과 정체 전환, `rm`·`it`가 묶음 끝을 넘어
+ * 이어지고 `bold`는 다음 요소 하나에만 붙는 규칙, 여는 중괄호 없는 `}` 무시는 rhwp main `981ce66b`(v0.9.1)의
+ * `tokenizer.rs`·`document_script.rs`·`brace_recovery.rs`·`parser_commands.rs`·`parser_negation.rs`를 참고했다.
+ * 고지는 THIRD_PARTY_NOTICES.md에 있다.
  *
- * 해석하지 못하는 구조(짝이 안 맞는 괄호, `ladder`·`longdiv` 같은 미지원 명령, LaTeX 명령 등)를 만나면 `ok: false`를 돌려주고,
+ * 해석하지 못하는 구조(짝이 안 맞는 괄호, `ladder`·`longdiv` 같은 미지원 명령, LaTeX 간격 명령 등)를 만나면 `ok: false`를 돌려주고,
  * 화면은 지금처럼 script 글자 상자로 보여 준다(글을 잃지 않는다).
  *
  * 만든 나무는 화면에서 글자 하나하나가 그대로 DOM 글자가 되도록 짠다. Chromium MathML이 글꼴의 MATH 표로 그리는 근호·늘인
@@ -61,17 +68,19 @@ interface Token {
   value: string
   /** 앞에 일반 공백이 있었는지(첨자 operand 경계). */
   spaceBefore: boolean
+  /** 백슬래시 정체 전환(`\단어`) 뒤부터 `it` 전까지의 토큰. 글자를 정체로 그린다. */
+  roman?: boolean
 }
 
 /** 구조 명령(대문자). 붙여 쓴 이름을 나눌 때 키워드인지 판단한다. */
 const STRUCTURE_WORDS = new Set([
   'OVER', 'ATOP', 'CHOOSE', 'SQRT', 'ROOT', 'OF', 'LEFT', 'RIGHT', 'MATRIX', 'PMATRIX', 'BMATRIX', 'DMATRIX',
   'VMATRIX', 'CASES', 'PILE', 'LPILE', 'RPILE', 'EQALIGN', 'LIM', 'FROM', 'TO', 'SUB', 'SUP', 'LSUB', 'LSUP',
-  'BINOM', 'COLOR', 'REL', 'BUILDREL', 'RM', 'IT', 'BOLD'
+  'BINOM', 'COLOR', 'REL', 'BUILDREL', 'RM', 'IT', 'BOLD', 'NOT'
 ])
 /** 한컴 수식에 있지만 이 해석기가 그리지 못하는 명령(대문자). 만나면 script 상자로 대체한다. */
 const UNSUPPORTED_WORDS = new Set([
-  'LADDER', 'SLADDER', 'LONGDIV', 'BENZENE', 'BIGG', 'NOT', 'SMALLMATRIX', 'PHANTOM', 'VPHANTOM', 'HPHANTOM'
+  'LADDER', 'SLADDER', 'LONGDIV', 'BENZENE', 'BIGG', 'SMALLMATRIX', 'PHANTOM', 'VPHANTOM', 'HPHANTOM'
 ])
 
 const FONT_WORDS: Readonly<Record<string, FontMode>> = { rm: 'rm', it: 'it', bold: 'bold' }
@@ -83,14 +92,17 @@ function isKeyword(word: string): boolean {
     Boolean(DECORATIONS[lower]) || STRUCTURE_WORDS.has(upper) || UNSUPPORTED_WORDS.has(upper)
 }
 
-/** 붙여 써도 앞에서 떼어 내는 키워드(rhwp `GLUE_SAFE`). 그리스 문자·over·root·arg·max 등 변수와 겹치는 이름은 넣지 않는다. */
+/**
+ * 붙여 써도 앞에서 떼어 내는 키워드(rhwp `GLUE_SAFE`). over·root·arg·max 등 변수와 겹치는 이름은 넣지 않는다. 그리스 문자 이름은
+ * 기호 표로 따로 판단한다(`isGreekSymbolName`).
+ */
 const GLUE_SAFE = new Set([
-  'sinh', 'cosh', 'tanh', 'coth', 'sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'overline', 'underline', 'bar', 'vec',
-  'hat', 'tilde', 'dot', 'ddot', 'acute', 'grave', 'check', 'leq', 'geq', 'neq', 'triangle', 'angle', 'cap', 'cup',
+  'sinh', 'cosh', 'tanh', 'coth', 'sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'min', 'overline', 'underline', 'bar', 'vec',
+  'dyad', 'hat', 'tilde', 'dot', 'ddot', 'acute', 'grave', 'check', 'leq', 'geq', 'neq', 'triangle', 'angle', 'cap', 'cup',
   'cdots', 'ldots', 'vdots', 'ddots'
 ])
-/** GLUE_SAFE에서 가장 긴 이름의 길이. 붙여 쓴 명령을 찾을 때 이보다 긴 앞부분은 보지 않는다. */
-const MAX_GLUE_LENGTH = Math.max(...Array.from(GLUE_SAFE, (name) => name.length))
+/** 붙여 쓴 명령을 찾을 때 볼 앞부분의 최대 길이(GLUE_SAFE와 기호 이름 중 가장 긴 것). */
+const MAX_GLUE_LENGTH = Math.max(MAX_SYMBOL_NAME_LENGTH, ...Array.from(GLUE_SAFE, (name) => name.length))
 
 /** 단어 앞에 붙어 쓴 명령의 길이(나누지 않으면 undefined). `rmK`→`rm`, `over2`→`over`, `tanx`→`tan`. */
 function gluedPrefix(word: string): number | undefined {
@@ -108,7 +120,8 @@ function gluedPrefix(word: string): number | undefined {
   }
   if (word.length < 3 || isKeyword(word)) return undefined
   for (let length = Math.min(word.length - 1, MAX_GLUE_LENGTH); length >= 2; length -= 1) {
-    if (GLUE_SAFE.has(word.slice(0, length).toLowerCase())) return length
+    const prefix = word.slice(0, length)
+    if (GLUE_SAFE.has(prefix.toLowerCase()) || isGreekSymbolName(prefix)) return length
   }
   return undefined
 }
@@ -141,7 +154,24 @@ export function tokenizeEquation(script: string): Token[] {
     if (character === '}') { push('rbrace', character); index += 1; continue }
     if (character === '_') { push('sub', character); index += 1; continue }
     if (character === '^') { push('sup', character); index += 1; continue }
-    if (character === '\\') throw new EquationParseError('LaTeX 명령은 지원하지 않습니다')
+    if (character === '\\') {
+      // 한 글자 토큰: \\·\#은 줄 바꿈, \{·\}는 중괄호, \|는 막대. \단어는 정체 글자(뒤 토큰도 it까지 정체).
+      if (next === '\\' || next === '#') { push('newline', '#'); index += 2; continue }
+      if (next === '{') { push('lbrace', '{'); index += 2; continue }
+      if (next === '}') { push('rbrace', '}'); index += 2; continue }
+      if (next === '|') { push('symbol', '|'); index += 2; continue }
+      if ([',', ':', ';', '!'].includes(next)) throw new EquationParseError('LaTeX 간격 명령은 지원하지 않습니다')
+      let end = index + 1
+      while (end < characters.length && /[A-Za-z]/.test(characters[end])) {
+        end += 1
+        if (end - index > MAX_WORD_LENGTH) throw new EquationParseError('단어가 너무 깁니다')
+      }
+      // 글자가 없으면 백슬래시 자체를 글자로 둔다.
+      push('text', end > index + 1 ? characters.slice(index + 1, end).join('') : '\\')
+      tokens[tokens.length - 1].roman = true
+      index = end
+      continue
+    }
     if (character === '"') {
       const end = characters.indexOf('"', index + 1)
       if (end < 0) throw new EquationParseError('닫는 따옴표가 없습니다')
@@ -149,11 +179,13 @@ export function tokenizeEquation(script: string): Token[] {
       index = end + 1
       continue
     }
+    const pair = character + next
+    // 붙여 쓴 부호 쌍이 먼저다: `+->`는 ±와 >.
+    if (pair === '+-' || pair === '-+') { push('symbol', pair === '+-' ? '±' : '∓'); index += 2; continue }
     if ((character === '<' || character === '>') && next === character && third === character) {
       push('symbol', character.repeat(3)); index += 3; continue
     }
-    const pair = character + next
-    if (['->', '<=', '>=', '!=', '==', '<<', '>>'].includes(pair)) { push('symbol', pair); index += 2; continue }
+    if (['->', '<-', '<=', '>=', '!=', '==', '<<', '>>'].includes(pair)) { push('symbol', pair); index += 2; continue }
     if (/[0-9]/.test(character)) {
       let end = index
       while (end < characters.length && /[0-9]/.test(characters[end])) end += 1
@@ -179,14 +211,48 @@ export function tokenizeEquation(script: string): Token[] {
     }
     if (EQUATION_PUA[character]) { push('symbol', EQUATION_PUA[character]); index += 1; continue }
     if (character.charCodeAt(0) < 0x80) { push('symbol', character); index += 1; continue }
-    // ASCII가 아닌 글자(한글 등)는 공백·ASCII 앞까지 한 글 토큰으로 묶는다.
+    if (UNICODE_OPERATOR_SYMBOLS.has(character)) { push('symbol', character); index += 1; continue }
+    // ASCII가 아닌 글자(한글 등)는 공백·ASCII·연산 기호 앞까지 한 글 토큰으로 묶는다.
     let end = index
-    while (end < characters.length && characters[end].charCodeAt(0) >= 0x80 && !/\s/u.test(characters[end]) && !EQUATION_PUA[characters[end]]) end += 1
+    while (
+      end < characters.length && characters[end].charCodeAt(0) >= 0x80 && !/\s/u.test(characters[end]) &&
+      !EQUATION_PUA[characters[end]] && !UNICODE_OPERATOR_SYMBOLS.has(characters[end])
+    ) end += 1
     push('text', characters.slice(index, end).join(''))
     index = end
   }
   tokens.push({ type: 'eof', value: '', spaceBefore })
-  return tokens
+  markRomanRuns(tokens)
+  return dropUnopenedClosingBraces(tokens)
+}
+
+/** 백슬래시 정체 전환은 묶음 끝을 넘어 이어지고 `it`에서 끝난다(rhwp `document_script.rs`). */
+function markRomanRuns(tokens: Token[]): void {
+  let roman = false
+  for (const token of tokens) {
+    if (token.roman) roman = true
+    else if (token.type === 'word' && token.value.toUpperCase() === 'IT') roman = false
+    if (roman) token.roman = true
+  }
+}
+
+/**
+ * 여는 중괄호 없는 `}`는 버리고 뒤 수식을 계속 읽는다(rhwp `brace_recovery.rs`). `left`·`right` 바로 뒤 괄호 자리의 중괄호는
+ * 묶음으로 세지 않는다.
+ */
+function dropUnopenedClosingBraces(tokens: Token[]): Token[] {
+  let depth = 0
+  let delimiterNext = false
+  return tokens.filter((token) => {
+    if (delimiterNext) { delimiterNext = false; return true }
+    if (token.type === 'word' && ['LEFT', 'RIGHT'].includes(token.value.toUpperCase())) delimiterNext = true
+    else if (token.type === 'lbrace') depth += 1
+    else if (token.type === 'rbrace') {
+      if (depth === 0) return false
+      depth -= 1
+    }
+    return true
+  })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -210,8 +276,17 @@ const identifier = (text: string, mode: FontMode, italic = true): MathElement =>
 /** 연산자. 괄호를 포함해 Chromium이 글꼴 MATH 표로 늘이지 않게 `stretchy="false"`를 둔다. */
 const operator = (text: string, attrs: Record<string, string> = {}): MathElement => element('mo', [text], { stretchy: 'false', ...attrs })
 
+/** 요소가 올 수 없는 자리(끝·닫는 중괄호·줄·칸). */
+const ELEMENT_END: ReadonlySet<TokenType> = new Set(['eof', 'rbrace', 'newline', 'tab'])
+
+/**
+ * 글자 하나를 긋는다. 화면 글자가 DOM 글자로 남도록 U+0338(긴 사선)을 덧붙이고, 미리 합성된 부정 기호가 있으면(`=`→`≠`,
+ * `∈`→`∉`) NFC로 그 글자를 쓴다.
+ */
+const strike = (character: string): string => `${character}̸`.normalize('NFC')
+
 const SYMBOL_TEXT: Readonly<Record<string, string>> = {
-  '-': '−', '->': '→', '<=': '≤', '>=': '≥', '!=': '≠', '==': '≡', '<<': '≪', '>>': '≫', '<<<': '⋘', '>>>': '⋙',
+  '-': '−', '->': '→', '<-': '←', '<=': '≤', '>=': '≥', '!=': '≠', '==': '≡', '<<': '≪', '>>': '≫', '<<<': '⋘', '>>>': '⋙',
   "'": '′', '*': '∗'
 }
 
@@ -302,11 +377,10 @@ class EquationParser {
 
   /**
    * `stop`(끝·닫는 중괄호·`right`)까지 줄(`#`)과 칸(`&`)으로 나눈 내용. 중위 `over`·`atop`·`choose`는 칸의 바로 앞 요소와 바로 뒤
-   * 요소를 묶는다. 글꼴 명령은 묶음 끝까지 이어지고, 묶음이 끝나면 앞 글꼴로 돌아간다.
+   * 요소를 묶는다. `rm`·`it` 전환은 묶음이 끝나도 다음 전환까지 이어진다(rhwp `parser_commands.rs`, 수식 버전 6.0).
    */
   private parseGrid(stop: Stop): Grid {
     this.enter()
-    const savedMode = this.mode
     const grid: Grid = [[[]]]
     let infixRun = 0
     for (;;) {
@@ -342,7 +416,6 @@ class EquationParser {
       const node = this.parseElement()
       if (node) items.push(node)
     }
-    this.mode = savedMode
     this.leave()
     return grid
   }
@@ -464,7 +537,7 @@ class EquationParser {
         this.take()
         this.enter()
         try {
-          return this.parseWord(token.value)
+          return this.parseWord(token.value, token.roman === true)
         } finally {
           this.leave()
         }
@@ -473,15 +546,18 @@ class EquationParser {
     }
   }
 
-  private parseWord(word: string): MathElement | undefined {
+  private parseWord(word: string, roman = false): MathElement | undefined {
     const upper = word.toUpperCase()
     const lower = word.toLowerCase()
     if (UNSUPPORTED_WORDS.has(upper)) throw new EquationParseError(`지원하지 않는 명령 ${word}`)
+    if (lower === 'bold') return this.parseBold()
     if (FONT_WORDS[lower]) {
       this.mode = FONT_WORDS[lower]
       return undefined
     }
     switch (upper) {
+      case 'NOT':
+        return this.parseNegation()
       case 'SQRT':
       case 'ROOT':
         return this.parseRadical()
@@ -574,7 +650,46 @@ class EquationParser {
       this.functions.add(node)
       return node
     }
-    return identifier(word, this.mode, true)
+    return identifier(word, roman ? 'rm' : this.mode, true)
+  }
+
+  /** `bold`는 다음 요소 하나(뒤 첨자 포함)에만 굵은 글꼴을 준다. 뒤에 요소가 없으면 아무것도 그리지 않는다. */
+  private parseBold(): MathElement | undefined {
+    if (ELEMENT_END.has(this.peek().type)) return undefined
+    const saved = this.mode
+    this.mode = 'bold'
+    const node = this.parseElement()
+    // 요소 안의 rm·it 전환은 그대로 이어진다.
+    if (this.mode === 'bold') this.mode = saved
+    return node
+  }
+
+  /**
+   * `NOT`: 다음 요소 하나만 긋는다(rhwp `parser_negation.rs`). 여러 글자 일반 단어·숫자·한글은 첫 글자만 긋고 나머지는 다음
+   * 요소로 남기며, `{`는 여는 중괄호를 긋고 묶음은 그대로 읽게 둔다. 끝·`}`·`#`·`&` 앞이면 아무것도 긋지 않는다.
+   */
+  private parseNegation(): MathElement | undefined {
+    const token = this.peek()
+    if (ELEMENT_END.has(token.type)) return undefined
+    if (token.type === 'lbrace') return operator(strike('{'))
+    const characters = Array.from(token.value)
+    const plainWord = token.type === 'word' && !isKeyword(token.value)
+    if ((token.type === 'number' || token.type === 'text' || plainWord) && characters.length > 1) {
+      // 나머지를 다음 요소로 남긴다. 뒤 첨자는 나머지에 붙는다.
+      token.value = characters.slice(1).join('')
+      token.spaceBefore = false
+      const first = strike(characters[0])
+      const bold = this.mode === 'bold' ? { class: 'eq-bold' } : undefined
+      if (token.type === 'number') return element('mn', [first], bold)
+      if (token.type === 'text') return element('mtext', [first], bold)
+      return identifier(first, token.roman ? 'rm' : this.mode, true)
+    }
+    const node = this.parsePrimary()
+    const text = node?.children.length === 1 ? node.children[0] : undefined
+    if (!node || typeof text !== 'string' || Array.from(text).length !== 1 || !['mi', 'mn', 'mo', 'mtext'].includes(node.tag)) {
+      throw new EquationParseError('NOT 뒤의 구조는 지원하지 않습니다')
+    }
+    return { ...node, children: [strike(text)] }
   }
 
   /** `{ … }` 인자를 줄·칸으로 나눈 내용(행렬·cases·pile·eqalign). */

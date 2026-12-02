@@ -6,6 +6,7 @@
  * 표와 대소문자 규칙(그리스 문자·화살표는 대소문자 구분, 나머지 기호는 대문자로 한 번 더 찾음). Copyright (c) 2025-2026
  * Edward Kim, MIT License. 고지는 THIRD_PARTY_NOTICES.md에 있다. rhwp 표의 LaTeX 공백 명령(QUAD 등)은 Han-Flow script
  * 해석에서 쓰지 않아 뺐고, 그리스 대문자는 한컴 수식 편집기가 쓰는 전체 대문자 이름(`ALPHA`)도 받는다.
+ * 붙여 쓴 그리스 이름 판정과 Unicode 연산 기호 집합은 rhwp main `981ce66b`(v0.9.1)의 `tokenizer.rs`·`symbols.rs`를 따랐다.
  */
 
 /** 그리스 소문자(대소문자 구분). */
@@ -120,6 +121,31 @@ export function lookupEquationSymbol(name: string): EquationSymbol | undefined {
 }
 
 export const isEquationFunction = (name: string): boolean => FUNCTIONS.has(name)
+
+/** 기호 표의 가장 긴 이름 길이. 붙여 쓴 기호 이름을 찾을 때 이보다 긴 앞부분은 보지 않는다. */
+export const MAX_SYMBOL_NAME_LENGTH = Math.max(...[
+  GREEK_LOWER, GREEK_UPPER, SPECIAL_SYMBOLS, DOTS, OPERATORS, BIG_OPERATORS, INTEGRALS, ARROWS, BRACKETS
+].flatMap((table) => Object.keys(table).map((name) => name.length)))
+
+/**
+ * 기호 표가 그리스 문자 한 글자(U+0370–U+03FF)로 읽는 이름인지. rhwp `tokenizer.rs`의 `is_greek_command`
+ * (main `981ce66b`)처럼 붙여 쓴 그리스 이름(`alphabeta`, `pix`)을 앞에서 떼어 낼 때 쓴다.
+ */
+export function isGreekSymbolName(name: string): boolean {
+  const symbol = lookupEquationSymbol(name)
+  if (!symbol) return false
+  const characters = Array.from(symbol.text)
+  const code = characters[0].codePointAt(0) ?? 0
+  return characters.length === 1 && code >= 0x0370 && code <= 0x03ff
+}
+
+/**
+ * 영문·한글에 붙여 써도 따로 떼는 Unicode 연산 기호(rhwp `symbols.rs`의 `is_logical_symbol`·`is_binary_symbol`·
+ * `is_relation_symbol` 중 ASCII가 아닌 것, main `981ce66b`).
+ */
+export const UNICODE_OPERATOR_SYMBOLS: ReadonlySet<string> = new Set([
+  '∴', '∵', '−', '±', '∓', '×', '÷', '∙', '⋅', '≤', '≥', '≠', '≈', '≡', '∼', '∝', '⊂', '⊃', '⊆', '⊇', '⊥', '⊤', '∥', '⫽'
+])
 
 /** script의 한컴 수식 사설 영역 기호(rhwp `EQUATION_PUA`): U+E04D는 조건부 확률 막대. */
 export const EQUATION_PUA: Readonly<Record<string, string>> = { '': '|' }
