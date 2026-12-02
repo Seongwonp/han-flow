@@ -15,6 +15,8 @@ import { installTextMeasure, loadRhwp, measureFile } from './hwp_to_hwpx_spike.m
 //   node scripts/corpus/real_corpus.mjs add <file.hwp|file.hwpx> --kind <종류> [--kind ...]   문서 등록(복사)
 //   node scripts/corpus/real_corpus.mjs list                                                 등록 목록(id·형식·종류·크기)
 //   node scripts/corpus/real_corpus.mjs measure [--out <report.json>]                        전체 측정(N1 편집 가능 비율)
+//   node scripts/corpus/real_corpus.mjs flow --out <dir> [--hancom] [--kind ..] [--exclude-kind ..]  .hwp 변환 → 한 글자 편집 → 저장
+//     (→ 한/글 열기) 흐름(1단계 첫 완료 기준, scripts/corpus/hwp_flow.mjs). 보고서는 <dir>/hwp_flow.json
 // 종류: 공문·양식·시험지·보고서·표중심·긴문서·기타·미분류
 
 export const REAL_CORPUS_ROOT = resolve(repositoryRoot, 'tests/fixtures/private/real')
@@ -132,14 +134,18 @@ async function measureDocument(rhwp, document, workDirectory) {
   }
 }
 
-export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [], formats = [], maxKb } = {}) {
-  const manifest = await readManifest()
-  // 종류로 고른다(예: 실제 문서만 `--exclude-kind rhwp샘플`). 샘플은 수가 많아 따로 재는 것이 빠르다.
-  manifest.documents = manifest.documents.filter((document) =>
+// 종류로 고른다(예: 실제 문서만 `--exclude-kind rhwp샘플`). 샘플은 수가 많아 따로 재는 것이 빠르다.
+export function filterDocuments(documents, { kinds = [], excludeKinds = [], formats = [], maxKb } = {}) {
+  return documents.filter((document) =>
     (!kinds.length || document.kinds.some((kind) => kinds.includes(kind))) && !document.kinds.some((kind) => excludeKinds.includes(kind)) &&
     (!formats.length || formats.includes(document.format)) &&
     // 아주 큰 문서는 편집 범위 검사가 수십 분 걸린다. 묶음 C(큰 문서)로 따로 잰다.
     (!maxKb || document.sizeBytes <= maxKb * 1024))
+}
+
+export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [], formats = [], maxKb } = {}) {
+  const manifest = await readManifest()
+  manifest.documents = filterDocuments(manifest.documents, { kinds, excludeKinds, formats, maxKb })
   installTextMeasure()
   const { rhwp, version } = await loadRhwp(rhwpCore)
   const workDirectory = join(tmpdir(), `han-flow-real-corpus-${process.pid}`)
@@ -237,7 +243,24 @@ async function main() {
     console.log(`보고서: ${out}`)
     return
   }
-  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>] [--format hwp|hwpx] [--max-kb <크기>]')
+  if (command === 'flow') {
+    const valuesOf = (flag) => rest.flatMap((value, index) => rest[index - 1] === flag ? [value] : [])
+    const out = valuesOf('--out')[0]
+    if (!out) throw new Error('flow에는 --out <dir>이 필요합니다.')
+    const hancom = rest.includes('--hancom')
+    if (hancom && process.platform !== 'win32') throw new Error('한/글 열기는 Windows에서만 돈다.')
+    const { runFlow } = await import('./hwp_flow.mjs')
+    const manifest = await readManifest()
+    const documents = filterDocuments(manifest.documents, { kinds: valuesOf('--kind'), excludeKinds: valuesOf('--exclude-kind'), formats: ['hwp'], maxKb: Number(valuesOf('--max-kb')[0]) || undefined })
+    const report = await runFlow({ documents, root: REAL_CORPUS_ROOT, out, hancom, rhwpCore: valuesOf('--core')[0] })
+    const reportPath = join(resolve(out), 'hwp_flow.json')
+    await writeFile(reportPath, `${JSON.stringify(report, null, 2)}
+`)
+    console.log(report.summary.line)
+    console.log(`보고서: ${reportPath}`)
+    return
+  }
+  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>] [--format hwp|hwpx] [--max-kb <크기>] | flow --out <dir> [--hancom] [--kind <종류>] [--exclude-kind <종류>]')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()
