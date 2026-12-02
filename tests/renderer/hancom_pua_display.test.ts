@@ -3,7 +3,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { hancomPuaDisplay, hancomPuaDisplayText, symbolFontPuaDisplayText } from '../../src/core/document/hancom_pua_display'
+import { hancomComposeDisplayText, hancomPuaDisplay, hancomPuaDisplayText, symbolFontPuaDisplayText } from '../../src/core/document/hancom_pua_display'
 import { applyReplaceTextCommand, listHwpxTextAnchors } from '../../src/core/editing/text_patch'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
@@ -42,6 +42,44 @@ describe('한컴 PUA 기호 화면 표시 대체', () => {
     expect(symbolFontPuaDisplayText(String.fromCodePoint(0xf03da))).toBe(String.fromCodePoint(0xf03da))
     // 바꾼 글자는 모두 code point 한 개다(U+F06D·U+F0FA는 보조 평면).
     for (const codePoint of mapped) expect(Array.from(hancomPuaDisplayText(String.fromCodePoint(codePoint)))).toHaveLength(1)
+  })
+
+  test('사각 안 숫자 1–20과 아래 화살표는 rhwp가 글자로 내보내는 표준 기호로 바꾼다', () => {
+    // rhwp 텍스트 표면: U+F02B1(1)–U+F02C4(20) → ①–⑳, map_pua_bullet_char: U+F003B → ↓.
+    expect(hancomPuaDisplayText(String.fromCodePoint(0xf02b1))).toBe('①')
+    expect(hancomPuaDisplayText(String.fromCodePoint(0xf02ba))).toBe('⑩')
+    expect(hancomPuaDisplayText(String.fromCodePoint(0xf02c4))).toBe('⑳')
+    expect(hancomPuaDisplayText(`${String.fromCodePoint(0xf003b)} 다음`)).toBe('↓ 다음')
+    for (let offset = 0; offset < 20; offset += 1) expect(hancomPuaDisplay(0xf02b1 + offset)).toBe(String.fromCodePoint(0x2460 + offset))
+    // 범위 바로 바깥 code point는 추정하지 않는다.
+    expect(hancomPuaDisplay(0xf02b0)).toBeUndefined()
+    expect(hancomPuaDisplay(0xf02c5)).toBeUndefined()
+    expect(hancomPuaDisplay(0xf003a)).toBeUndefined()
+    expect(hancomPuaDisplay(0xf003c)).toBeUndefined()
+  })
+
+  test('글자 겹치기의 자릿수별 PUA 두 글자는 두 자리 번호로 보인다', () => {
+    const compose = (...codePoints: number[]) => hancomComposeDisplayText(String.fromCodePoint(...codePoints))
+    const raw = (codePoint: number) => String.fromCodePoint(codePoint)
+    // 원 묶음(U+F0288 기준): 십의 자리 U+F0289–U+F0291, 일의 자리 U+F0292–U+F029B.
+    expect(compose(0xf0289, 0xf0292)).toBe('⑩')
+    expect(compose(0xf0289, 0xf0295)).toBe('⑬')
+    expect(compose(0xf028a, 0xf0292)).toBe('⑳')
+    // 원 묶음 21 이상과 다른 묶음(반전 원·사각형·반전 사각형)은 rhwp가 테두리를 따로 그리므로 [번호]로 보인다.
+    expect(compose(0xf028a, 0xf0293)).toBe('[21]')
+    expect(compose(0xf0291, 0xf029b)).toBe('[99]')
+    expect(compose(0xf029d, 0xf02a6)).toBe('[10]')
+    expect(compose(0xf02ba, 0xf02c5)).toBe('[12]')
+    expect(compose(0xf02d8, 0xf02e4)).toBe('[24]')
+    // 십의 자리 0, 자리 순서가 바뀐 것, 묶음이 섞인 것, 두 글자가 아닌 것은 숫자로 풀지 않고 기호 표만 쓴다.
+    expect(compose(0xf0288, 0xf0292)).toBe(`⓪${raw(0xf0292)}`)
+    expect(compose(0xf0292, 0xf0289)).toBe(`${raw(0xf0292)}①`)
+    expect(compose(0xf0289, 0xf02a6)).toBe(`①${raw(0xf02a6)}`)
+    expect(compose(0xf0289)).toBe('①')
+    expect(compose(0xf0289, 0xf0292, 0xf0292)).toBe(`①${raw(0xf0292)}${raw(0xf0292)}`)
+    expect(hancomComposeDisplayText('AO')).toBe('AO')
+    // 글자 겹치기 밖의 같은 code point는 지금 표 그대로다.
+    expect(hancomPuaDisplayText(String.fromCodePoint(0xf0289, 0xf0292))).toBe(`①${raw(0xf0292)}`)
   })
 
   test('HWP 쪽 글자 층은 rhwp가 SVG에 그린 기호와 같은 글자를 둔다', () => {

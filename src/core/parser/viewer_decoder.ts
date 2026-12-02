@@ -1,5 +1,6 @@
 import { ViewerBorder, ViewerBreakSetting, ViewerCellStyle, ViewerCharStyle, ViewerColumnLayout, ViewerContent, ViewerDiagnostic, ViewerDocument, DEFAULT_FOOTNOTE_SETTINGS, ViewerFootnoteSettings, ViewerHeaderFooter, ViewerImage, ViewerNote, ViewerObjectFlow, ViewerObjectKind, ViewerObjectPlaceholder, ViewerObjectPosition, ViewerObjectTransform, ViewerTextWrap, ViewerPageNumber, ViewerParagraph, ViewerParaStyle, ViewerLineSpacingType, ViewerSection, ViewerTable, ViewerTableCell, ViewerEquation } from '../document/viewer_document'
 import { footnoteMarker } from '../document/note_number'
+import { hancomComposeDisplayText } from '../document/hancom_pua_display'
 import { parseEquationScript } from '../document/equation_script'
 import { countIncompleteObjectPlaceholders, OBJECT_KIND_LABELS, OBJECT_KIND_ORDER, OBJECT_PAGE_HEIGHT_RATIO } from '../document/object_placeholder'
 import {
@@ -432,8 +433,9 @@ function decodeObject(node: OrderedXmlNode, id: string, context: DecodeContext):
     }
   }
   if (node.name === 'hp:compose') {
+    // 화면 글자만 자릿수별 PUA 두 자리 번호·한컴 PUA 기호를 바꾼다(원문 composeText는 그대로).
     const text = node.attributes.composeText
-    return { ...placeholder(node, context, 'unknown', { label: '글자 겹치기', ...(text ? { fallbackText: text } : {}) }), flow: 'marker' }
+    return { ...placeholder(node, context, 'unknown', { label: '글자 겹치기', ...(text ? { fallbackText: hancomComposeDisplayText(text) } : {}) }), flow: 'marker' }
   }
   return undefined
 }

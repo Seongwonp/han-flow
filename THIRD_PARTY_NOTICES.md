@@ -26,6 +26,10 @@ MIT 라이선스 원문은 macOS 앱의
   (`src/core/document/hancom_pua_display.ts`, 원문·저장 bytes는 바꾸지 않음)
 - 출처: rhwp `src/renderer/hancom_pua.rs`의 `VERIFIED_HANCOM_PUA_DISPLAY`
   (https://github.com/edwardkim/rhwp, commit `1a76570e833917d15817415a53c09ad61ab3203f`, v0.8.7)
+- 추가 출처(commit `981ce66b4183b13c1a3b5907e04a8969c8c42034`, v0.9.1): `src/renderer/composer/pua_surface.inc.rs`의
+  글자 겹치기 자릿수별 PUA 두 자리 번호 규칙(`pua_overlap_digit`·`pua_overlap_number_border`)과 사각 안 숫자 1–20
+  (U+F02B1–U+F02C4) 텍스트 표면 대체(`text_surface_replacement`), `src/renderer/layout/paragraph_layout.rs`의
+  `map_pua_bullet_char` U+F003B(↓)
 - 저작권: Copyright (c) 2025–2026 Edward Kim
 - 라이선스: MIT(위 `@rhwp/core`와 같은 원문 `rhwp-MIT.txt`)
 

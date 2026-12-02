@@ -4,7 +4,7 @@
  * 출처: rhwp `src/renderer/hancom_pua.rs`(https://github.com/edwardkim/rhwp, commit `1a76570e`, v0.8.7)의
  * `VERIFIED_HANCOM_PUA_DISPLAY`. Copyright (c) 2025-2026 Edward Kim, MIT License. 각 항목은 rhwp가 실제 문서와
  * 한/글 PDF를 대조해 의미를 확인한 것만 담았고, 인접 code point를 같은 기호군으로 추정하지 않는다(표에 없는 PUA는 그대로).
- * 고지는 THIRD_PARTY_NOTICES.md에 있다.
+ * 고지는 THIRD_PARTY_NOTICES.md에 있다. 표 끝의 U+F003B와 사각 안 숫자 1–20은 rhwp commit `981ce66b`(v0.9.1)에서 더했다.
  *
  * 화면(viewer)에 그리는 글자에만 쓴다. 원문 XML·편집 source·편집 입력 surface·저장 bytes는 원래 code point를 유지한다.
  * 기호 글꼴(Wingdings) PUA 표는 아래 `SYMBOL_FONT_PUA_DISPLAY`에 따로 있다.
@@ -47,8 +47,51 @@ const VERIFIED_HANCOM_PUA_DISPLAY: ReadonlyMap<number, string> = new Map([
   [0xf0810, '│'],
   [0xf081c, '┈'],
   [0xf0832, '═'],
-  [0xf0848, '━']
+  [0xf0848, '━'],
+  // 아래 화살표. rhwp `src/renderer/layout/paragraph_layout.rs`의 `map_pua_bullet_char` 저영역 분기(commit `981ce66b`).
+  [0xf003b, '↓'],
+  // 사각 안 숫자 1–20(U+F02B1–U+F02C4). rhwp `src/renderer/composer/pua_surface.inc.rs`의 `text_surface_replacement`
+  // (commit `981ce66b`)가 글자로 내보내는 ①–⑳을 쓴다. rhwp는 화면에는 사각형과 숫자를 따로 그리지만 글자 하나로는
+  // 사각 안 숫자를 나타낼 표준 Unicode가 없다. 범위 밖(U+F02B0·U+F02C5 등)은 추정하지 않는다.
+  ...Array.from({ length: 20 }, (_, offset): [number, string] => [0xf02b1 + offset, String.fromCodePoint(0x2460 + offset)])
 ])
+
+/**
+ * 글자 겹치기(`hp:compose`) 안 두 자리 번호의 자릿수별 PUA 묶음 기준. 십의 자리는 기준 + 1–9, 일의 자리는 기준 + 10–19다.
+ * 차례로 원·반전 원·사각형·반전 사각형 묶음이다.
+ *
+ * 출처: rhwp `src/renderer/composer/pua_surface.inc.rs`의 `pua_overlap_digit`·`pua_overlap_number_border`
+ * (https://github.com/edwardkim/rhwp, commit `981ce66b`, v0.9.1). Copyright (c) 2025-2026 Edward Kim, MIT License.
+ */
+const COMPOSE_TWO_DIGIT_BASES = [0xf0288, 0xf029c, 0xf02b9, 0xf02d6] as const
+const CIRCLED_COMPOSE_BASE = 0xf0288
+
+/** 같은 묶음의 십의 자리 + 일의 자리 PUA 두 글자면 [묶음 기준, 번호]. 아니면 undefined. */
+function composeTwoDigitNumber(text: string): [number, number] | undefined {
+  const codePoints = Array.from(text, (character) => character.codePointAt(0)!)
+  if (codePoints.length !== 2) return undefined
+  const [first, second] = codePoints
+  for (const base of COMPOSE_TWO_DIGIT_BASES) {
+    const tens = first - base
+    const ones = second - base - 10
+    if (tens >= 1 && tens <= 9 && ones >= 0 && ones <= 9) return [base, tens * 10 + ones]
+  }
+  return undefined
+}
+
+/**
+ * 글자 겹치기(`hp:compose`) 글자의 화면 표시 글자. 자릿수별 PUA 두 글자는 두 자리 번호로 풀고(원 묶음 10–20은 ⑩–⑳,
+ * 그 밖은 rhwp가 테두리를 따로 그려 맞는 글자가 없으므로 `[번호]`), 나머지는 `hancomPuaDisplayText`와 같다.
+ * 원문 XML·편집 source·저장 bytes는 원래 code point를 유지한다.
+ */
+export function hancomComposeDisplayText(text: string): string {
+  const decoded = composeTwoDigitNumber(text)
+  if (decoded) {
+    const [base, number] = decoded
+    return base === CIRCLED_COMPOSE_BASE && number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : `[${number}]`
+  }
+  return hancomPuaDisplayText(text)
+}
 
 /**
  * 기호 글꼴(Wingdings) 사설 영역 글자의 화면 표시 대체 표. HWP는 Wingdings 같은 기호 글꼴 글자를 `U+F000 + 글꼴 code`
