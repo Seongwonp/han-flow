@@ -12,6 +12,7 @@ import { EditingSessionManager, EditingSessionManagerOptions } from '../../src/m
 import { createRoundTripHwpx } from '../fixtures/public/create_synthetic_hwpx'
 import { projectedSessionManager, ProjectedEditingSessionManager } from './projected_session_manager'
 import { writeEditingWorkerShim } from './ts_worker_shim'
+import { withoutZipTimestamps } from './zip_timestamps'
 
 const sectionPath = 'Contents/section0.xml'
 const externalFixture = join(__dirname, '../fixtures/public/external/ext-hwpxlib-table-scores.hwpx')
@@ -105,26 +106,6 @@ function transactionOf(request: EditingCommitRequest, revision: number): EditTra
     compositionId: request.compositionId,
     timestamp: request.timestamp
   }
-}
-
-/**
- * ZIP local·central header의 DOS 수정 시각만 0으로 바꾼다. identity writer(adm-zip)는 저장 시각을 기록하므로
- * 두 저장 시각이 2초 경계를 넘으면 그 필드만 달라진다. 나머지 byte(순서·압축 결과·CRC·내용)는 그대로 비교한다.
- */
-function withoutZipTimestamps(buffer: Buffer): Buffer {
-  const bytes = Buffer.from(buffer)
-  let eocd = bytes.length - 22
-  while (eocd >= 0 && bytes.readUInt32LE(eocd) !== 0x06054b50) eocd -= 1
-  let offset = bytes.readUInt32LE(eocd + 16)
-  for (let index = 0; index < bytes.readUInt16LE(eocd + 10); index += 1) {
-    expect(bytes.readUInt32LE(offset)).toBe(0x02014b50)
-    bytes.writeUInt32LE(0, offset + 12)
-    const local = bytes.readUInt32LE(offset + 42)
-    expect(bytes.readUInt32LE(local)).toBe(0x04034b50)
-    bytes.writeUInt32LE(0, local + 10)
-    offset += 46 + bytes.readUInt16LE(offset + 28) + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32)
-  }
-  return bytes
 }
 
 async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<void> {

@@ -21,6 +21,7 @@ import {
 import { createRoundTripHwpx } from '../fixtures/public/create_synthetic_hwpx'
 import { writeDecoderWorkerShim } from './decoder_worker_shim'
 import { writeEditingWorkerShim } from './ts_worker_shim'
+import { withoutZipTimestamps } from './zip_timestamps'
 
 const SENDER = 4
 
@@ -193,7 +194,9 @@ describe('.hwp 변환 session 복구', () => {
 
     const destination = join(root, 'recovered.hwpx')
     await again.saveAs(SENDER, second.sessionId, destination)
-    expect(readFileSync(destination).equals(await expectedSavedBytes(root, [...edits, '라']))).toBe(true)
+    // Save As는 ZIP에 쓰는 시각(2초 단위)을 기록한다. 두 저장 사이에 2초 경계를 넘을 수 있으니 그 필드만 빼고 byte 단위로 비교한다.
+    const expected = await expectedSavedBytes(root, [...edits, '라'])
+    expect(withoutZipTimestamps(readFileSync(destination)).equals(withoutZipTimestamps(expected))).toBe(true)
     expect(readFileSync(original).equals(originalBytes)).toBe(true)
 
     // 정상 종료하면 변환본과 폴더를 지운다.

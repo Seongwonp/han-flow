@@ -32,23 +32,9 @@ import {
 import { createLargeTableHwpx, createListMarkerHwpx } from '../fixtures/public/create_synthetic_hwpx'
 import { projectedSessionManager, ProjectedEditingSessionManager } from './projected_session_manager'
 import { writeEditingWorkerShim } from './ts_worker_shim'
+import { withoutZipTimestamps } from './zip_timestamps'
 
 const sectionPath = 'Contents/section0.xml'
-
-/** ZIP local·central header의 DOS 수정 시각만 0으로 바꾼다(editing_worker_limits.test.ts와 같은 비교). */
-function withoutZipTimestamps(buffer: Buffer): Buffer {
-  const bytes = Buffer.from(buffer)
-  let eocd = bytes.length - 22
-  while (eocd >= 0 && bytes.readUInt32LE(eocd) !== 0x06054b50) eocd -= 1
-  let offset = bytes.readUInt32LE(eocd + 16)
-  for (let index = 0; index < bytes.readUInt16LE(eocd + 10); index += 1) {
-    bytes.writeUInt32LE(0, offset + 12)
-    const local = bytes.readUInt32LE(offset + 42)
-    bytes.writeUInt32LE(0, local + 10)
-    offset += 46 + bytes.readUInt16LE(offset + 28) + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32)
-  }
-  return bytes
-}
 
 function caret(anchor: HwpxTextAnchor, offset: number) {
   return {
