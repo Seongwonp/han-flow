@@ -148,6 +148,9 @@ const hwpConversions = new HwpConversionSessions({
   },
   currentDocumentPath: (senderId) => currentDocumentPaths.get(senderId),
   openWithHanflow: (senderId, filePath) => documentImporter.decodeForCheck(senderId, filePath),
+  // E2E 전용: `HAN_FLOW_E2E_HWP_PAGE_COUNT_CHANGE=note`이면 쪽 수 변화를 막지 않고 note로 남긴다(공개 fixture가 2→3쪽이라
+  // ok 경로를 돌리려고). 패키지 앱에서는 `HAN_FLOW_E2E=1`일 때만 읽고, 기본값은 언제나 막기다.
+  conversionOptions: testValue('HAN_FLOW_E2E_HWP_PAGE_COUNT_CHANGE') === 'note' ? { pageCountChange: 'note' } : undefined,
   samePath
 })
 
@@ -423,6 +426,10 @@ function captureVisualState(window: BrowserWindow): void {
   const recoveryText = testValue('HAN_FLOW_VISUAL_RECOVERY_TEXT')
   // 화면 글자에 있어야 하는 문자열(복구 뒤 저장본을 다시 열어 확인).
   const expectedText = testValue('HAN_FLOW_VISUAL_EXPECT_TEXT')
+  // .hwp 변환 편집 E2E: [HWPX로 변환해 편집]을 누르고 결과(started·blocked·cancelled)를 잰다. 안내는
+  // `HAN_FLOW_E2E_HWP_CONVERSION_NOTICE`로 답한다. started이고 글자가 있으면 문단 끝에 입력하고 Save As까지 한다.
+  const hwpConvertEnabled = testValue('HAN_FLOW_VISUAL_HWP_CONVERT') === '1'
+  const hwpConvertText = testValue('HAN_FLOW_VISUAL_HWP_CONVERT_TEXT') ?? ''
   if (!capturePath && !stateOutput) return
   const captureDelayMs = Number(process.env['HAN_FLOW_VISUAL_CAPTURE_DELAY_MS'] ?? 2500)
   const readyTimeoutMs = Number(process.env['HAN_FLOW_VISUAL_READY_TIMEOUT_MS'] ?? 30_000)
@@ -432,6 +439,8 @@ function captureVisualState(window: BrowserWindow): void {
   let searchTriggered = !searchQuery
   let editTriggered = !editText && !tableStructureProbeEnabled && !(editLatencyKeystrokes > 0)
   let editProbe: unknown = null
+  let hwpConvertTriggered = !hwpConvertEnabled
+  let hwpConvertProbe: unknown = null
   let recoveryTriggered = !recoveryText
   let recoveryProbe: Record<string, unknown> | null = null
   let sampledPeakWorkingSetKb = 0
@@ -1054,6 +1063,106 @@ function captureVisualState(window: BrowserWindow): void {
           activeText: document.activeElement?.textContent
         })`)
       }))
+      setTimeout(() => void captureWhenReady(), 250)
+      return
+    }
+    if (!hwpConvertTriggered) {
+      hwpConvertTriggered = true
+      stableSamples = 0
+      previousSignature = ''
+      hwpConvertProbe = await window.webContents.executeJavaScript(`(async () => {
+        let phase = 'convert-button'
+        const setPhase = (value) => {
+          phase = value
+          console.error('HAN_FLOW_E2E_PHASE ' + value)
+        }
+        const waitFor = async (predicate, timeout = 60000) => {
+          const started = performance.now()
+          while (performance.now() - started < timeout) {
+            const result = predicate()
+            if (result) return result
+            await new Promise((resolve) => setTimeout(resolve, 25))
+          }
+          throw new Error('변환 편집 E2E 조건 대기 시간이 초과되었습니다: ' + phase)
+        }
+        ${RIBBON_E2E_HELPERS}
+        const status = () => document.querySelector('.viewer-status')?.textContent ?? ''
+        const surfaceLabel = 'HWPX 문단 편집'
+        const readySurface = () => Array.from(document.querySelectorAll('[aria-label="' + surfaceLabel + '"]'))
+          .find((element) => element.dataset.inputReady === 'true')
+        const editingBadge = () => Boolean(document.querySelector('.viewer-editing-badge'))
+        const convertButton = () => document.querySelector('[aria-label="HWPX로 변환해 편집 시작"]')
+        try {
+          setPhase(phase)
+          const button = await waitFor(() => {
+            const candidate = convertButton()
+            return candidate && !candidate.disabled ? candidate : undefined
+          })
+          const plainEditButtonBefore = Boolean(document.querySelector('[aria-label="HWPX 편집 시작"]'))
+          button.click()
+          setPhase('conversion-outcome')
+          const outcome = await waitFor(() => {
+            if (editingBadge() && readySurface()) return 'started'
+            if (status().includes('편집을 열지 않았습니다')) return 'blocked'
+            if (status().includes('편집 시작 취소')) return 'cancelled'
+            return undefined
+          })
+          const result = {
+            outcome,
+            plainEditButtonBefore,
+            editingBadge: editingBadge(),
+            convertButtonVisible: Boolean(convertButton()),
+            editableCount: document.querySelectorAll('[contenteditable="true"]').length,
+            blockedPageCount: status().includes('쪽 수가 달라집니다'),
+            originalKeptNotice: status().includes('원본 .hwp는 그대로'),
+            conversionReportButton: Array.from(document.querySelectorAll('.viewer-status button'))
+              .some((element) => element.textContent?.trim() === '변환 보고서')
+          }
+          if (outcome !== 'started' || !${JSON.stringify(hwpConvertText)}) return result
+          setPhase('type')
+          const target = readySurface()
+          target.focus()
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const setCaret = (offset) => {
+            if (!target.firstChild) target.append(document.createTextNode(''))
+            window.getSelection().setBaseAndExtent(target.firstChild, offset, target.firstChild, offset)
+          }
+          let text = target.textContent ?? ''
+          setCaret(text.length)
+          for (const character of Array.from(${JSON.stringify(hwpConvertText)})) {
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
+            text += character
+            target.textContent = text
+            setCaret(text.length)
+            target.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: character, isComposing: true }))
+            target.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: character }))
+          }
+          setPhase('commit')
+          await waitFor(() => {
+            const undoButton = document.querySelector('[aria-label="실행 취소"]')
+            return undoButton && !undoButton.disabled && status().includes('저장 안 됨')
+          })
+          const typedPresent = Array.from(document.querySelectorAll('[aria-label="' + surfaceLabel + '"]'))
+            .some((element) => (element.textContent ?? '').includes(${JSON.stringify(hwpConvertText)}))
+          setPhase('save-button')
+          await revealRibbonControl('HWPX 변경본 저장')
+          const saveButton = await waitFor(() => {
+            const candidate = document.querySelector('[aria-label="HWPX 변경본 저장"]')
+            return candidate && !candidate.disabled ? candidate : undefined
+          })
+          saveButton.click()
+          setPhase('save-complete')
+          await waitFor(() => status().includes('저장 완료'))
+          return {
+            ...result,
+            typedPresent,
+            saveCompleted: true,
+            dirtyCleared: !status().includes('저장 안 됨') && saveButton.disabled
+          }
+        } catch (error) {
+          return { probeError: String(error?.message ?? error), phase, statusLength: status().length }
+        }
+      })()`).catch((reason) => ({ probeError: String(reason) }))
       setTimeout(() => void captureWhenReady(), 250)
       return
     }
@@ -1920,6 +2029,7 @@ function captureVisualState(window: BrowserWindow): void {
       processPeakSumKb: processMetrics.reduce((sum, metric) => sum + metric.memory.peakWorkingSetSize, 0)
     }
     visualState.editingProbe = editProbe
+    if (hwpConvertEnabled) visualState.hwpConversionProbe = hwpConvertProbe
     if (recoveryText) visualState.recoveryProbe = recoveryProbe
     if (expectedText) {
       visualState.expectedTextPresent = await window.webContents.executeJavaScript(

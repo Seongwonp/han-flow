@@ -191,6 +191,17 @@ try {
     }))
   }
 
+  // .hwp 변환 편집 E2E(안내 취소 · 기본 판정 blocked · E2E 전용 note 판정으로 입력·Save As·다시 열기).
+  const conversion = await run(process.execPath, [
+    resolve(root, 'scripts/verify_hwp_conversion.mjs'),
+    fixture,
+    appBinary
+  ], {
+    env: { HAN_FLOW_VERIFY_EXPECTED_PAGES: String(manifest.expected.pages) },
+    prefix: 'HAN_FLOW_HWP_CONVERSION_VERIFY ',
+    timeoutMs: 660_000
+  })
+
   const expected = manifest.expected
   const observations = bakeoff.observations
   const failures = []
@@ -243,6 +254,7 @@ try {
     `PDF에서 추출되지 않는 문자열: ${missingPdfText.join(', ')}`,
     failures
   )
+  check(conversion.passed === true, `변환 편집 E2E 실패: ${conversion.failures?.join(', ')}`, failures)
   unsupportedResults.forEach((result, index) => {
     const fixtureCase = unsupportedFixtures[index]
     check(
@@ -267,6 +279,13 @@ try {
     pdfTextPreservation: pdf.textPreservation,
     missingPdfText,
     unsupportedCases: unsupportedResults.map((result) => result.errorCode),
+    conversion: {
+      cancel: conversion.cancel?.outcome,
+      blocked: conversion.blocked?.outcome,
+      edit: conversion.edit?.outcome,
+      reopenedPages: conversion.reopened?.pages,
+      reopenedTextPresent: conversion.reopened?.textPresent
+    },
     failures
   }
   console.log('HAN_FLOW_HWP_MATRIX', JSON.stringify(result))
