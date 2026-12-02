@@ -132,11 +132,14 @@ async function measureDocument(rhwp, document, workDirectory) {
   }
 }
 
-export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [] } = {}) {
+export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [], formats = [], maxKb } = {}) {
   const manifest = await readManifest()
   // 종류로 고른다(예: 실제 문서만 `--exclude-kind rhwp샘플`). 샘플은 수가 많아 따로 재는 것이 빠르다.
   manifest.documents = manifest.documents.filter((document) =>
-    (!kinds.length || document.kinds.some((kind) => kinds.includes(kind))) && !document.kinds.some((kind) => excludeKinds.includes(kind)))
+    (!kinds.length || document.kinds.some((kind) => kinds.includes(kind))) && !document.kinds.some((kind) => excludeKinds.includes(kind)) &&
+    (!formats.length || formats.includes(document.format)) &&
+    // 아주 큰 문서는 편집 범위 검사가 수십 분 걸린다. 묶음 C(큰 문서)로 따로 잰다.
+    (!maxKb || document.sizeBytes <= maxKb * 1024))
   installTextMeasure()
   const { rhwp, version } = await loadRhwp(rhwpCore)
   const workDirectory = join(tmpdir(), `han-flow-real-corpus-${process.pid}`)
@@ -186,7 +189,7 @@ function formatSummary(report) {
     `표구조 ${totals.tableStructureEditable}/${totals.tables}`,
     `불일치 ${totals.paragraphStructureMismatch + totals.noteInsertMismatch}`
   ].join(' · ')
-  const lines = [`실제 문서 ${report.realDocumentCount ?? report.documentCount}종(전체 ${report.documentCount}종) · rhwp ${report.rhwpVersion}`, line('합계(샘플 제외)', report.total)]
+  const lines = [`실제 문서 ${report.realDocumentCount ?? report.documentCount}종(전체 ${report.documentCount}종) · rhwp ${report.rhwpVersion}`, ...(report.realDocumentCount === 0 ? [] : [line('합계(샘플 제외)', report.total)])]
   for (const [kind, totals] of Object.entries(report.byKind)) lines.push(line(kind, totals))
   for (const [format, totals] of Object.entries(report.byFormat ?? {})) lines.push(line(`형식 ${format}`, totals))
   const failed = report.documents.filter((document) => document.error)
@@ -224,7 +227,7 @@ async function main() {
     const outIndex = rest.indexOf('--out')
     const coreIndex = rest.indexOf('--core')
     const valuesOf = (flag) => rest.flatMap((value, index) => rest[index - 1] === flag ? [value] : [])
-    const report = await measureRealCorpus({ rhwpCore: coreIndex >= 0 ? rest[coreIndex + 1] : undefined, kinds: valuesOf('--kind'), excludeKinds: valuesOf('--exclude-kind') })
+    const report = await measureRealCorpus({ rhwpCore: coreIndex >= 0 ? rest[coreIndex + 1] : undefined, kinds: valuesOf('--kind'), excludeKinds: valuesOf('--exclude-kind'), formats: valuesOf('--format'), maxKb: Number(valuesOf('--max-kb')[0]) || undefined })
     const out = outIndex >= 0
       ? resolve(rest[outIndex + 1])
       : join(REAL_CORPUS_ROOT, 'reports', `${report.measuredAt.slice(0, 10)}.json`)
@@ -234,7 +237,7 @@ async function main() {
     console.log(`보고서: ${out}`)
     return
   }
-  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>]')
+  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>] [--format hwp|hwpx] [--max-kb <크기>]')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()

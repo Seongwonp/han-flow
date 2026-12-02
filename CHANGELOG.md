@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환 점검 판정(1단계 W1)
+
+- `hwp_conversion.ts`: 변환 측정값(쪽 수 전후, 쪽별 글자 수 빠짐·늘어남, rhwp `contentLoss`, Han-Flow 열기 결과)으로 막을 것(`PAGE_COUNT_CHANGED`·`CHARACTERS_MISSING`·`BINARY_CONTENT_EMPTIED` 등)과 알릴 것을 판정. 쪽 수 변화는 옵션으로 알림으로 낮출 수 있음. `corpus:real measure`에 `--format`·`--max-kb`
+
 ### 실제 문서 측정 나눠 돌리기
 
 - `corpus:real measure`에 `--kind`·`--exclude-kind`와 문서별 진행 표시(id·시간). 샘플 428종을 섞으면 10시간 넘게 걸려 실제 문서와 따로 잰다
