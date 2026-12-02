@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 열기·큰 문서 벤치마크
+
+- `corpus:open-bench`(묶음 A 열기·묶음 C 큰 문서: rhwp 해석·SVG·HWPX 내보내기와 Han-Flow 열기·decode 시간·메모리, 종류·형식별 중앙값·p95). `corpus:side-by-side`에 `--kind`·`--exclude-kind`
+
 ### 옛 한/글 수식의 빈 첨자, root 밖의 OF
 
 - 수식 script에서 `_`·`^`(`sub`·`sup`·`from`·`to`) 바로 뒤가 빈칸 기호(`` ` ``·`~`)이거나 끝·`}`·줄·칸·`over`류·한계 명령·`right`·`)`·`]`이면 빈 첨자로 보고 붙이지 않음(`equation_script.ts`). 빈칸 기호는 삼켜 뒤 `over`의 분자를 빼앗지 않음. 전에는 `{p_} over q`·`SUM from {j=0}^` to 9`가 script 상자로 떨어졌고, `5_``는 빈칸을 아래첨자로, `(y^)`는 닫는 괄호를 위첨자로 그렸음. `root … of` 밖의 `OF`(`vecOF`, `rm OF _{2}`)는 글자로 그림

@@ -144,6 +144,7 @@
     "corpus:real": "node scripts/corpus/real_corpus.mjs",
     "corpus:lossless": "node scripts/corpus/lossless_diff.mjs",
     "corpus:side-by-side": "node scripts/corpus/rhwp_side_by_side.mjs",
+    "corpus:open-bench": "node --expose-gc scripts/corpus/rhwp_open_bench.mjs",
     "corpus:hancom": "node scripts/corpus/hancom_roundtrip.mjs",
     "corpus:visual": "node scripts/corpus/hancom_visual_check.mjs",
     "corpus:render-diff": "node scripts/corpus/hanflow_render_diff.mjs",

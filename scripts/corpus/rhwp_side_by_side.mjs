@@ -22,7 +22,7 @@ import { readManifest, REAL_CORPUS_ROOT } from './real_corpus.mjs'
 // 문서가 할 수 없는 시나리오(대상 없음, Enter 막힌 문단, 표 없음, 알맞은 검색어 없음)는 실패가 아니라 "해당 없음"으로 적는다.
 // 보고서·console에는 익명 id·수치만 남긴다(문서 글은 남기지 않는다).
 //
-// 사용: node scripts/corpus/rhwp_side_by_side.mjs --out <dir> [--hancom] [--start hancom|rhwp] [--real | <a.hwp|a.hwpx> ...]
+// 사용: node scripts/corpus/rhwp_side_by_side.mjs --out <dir> [--hancom] [--start hancom|rhwp] [--real [--kind <종류>] [--exclude-kind <종류>] | <a.hwp|a.hwpx> ...]
 
 const SCENARIOS = [
   { id: 'S0', label: '편집 없이 저장', characterDelta: 0 },
@@ -506,17 +506,24 @@ async function main() {
   let hancom = false
   let real = false
   let start = 'hancom'
+  const onlyKinds = []
+  const excludeKinds = []
   const files = []
   for (let index = 0; index < argv.length; index++) {
     if (argv[index] === '--out') out = argv[++index]
     else if (argv[index] === '--hancom') hancom = true
     else if (argv[index] === '--real') real = true
     else if (argv[index] === '--start') start = argv[++index]
+    else if (argv[index] === '--kind') onlyKinds.push(argv[++index])
+    else if (argv[index] === '--exclude-kind') excludeKinds.push(argv[++index])
     else files.push(argv[index])
   }
   if (!out) throw new Error('사용: rhwp_side_by_side.mjs --out <dir> [--hancom] [--real | files...]')
   const inputs = real
-    ? (await readManifest()).documents.map((document) => ({ id: document.id, path: join(REAL_CORPUS_ROOT, document.file) }))
+    ? (await readManifest()).documents
+      // 종류로 고른다(예: 실제 문서만 `--exclude-kind rhwp샘플`, 샘플만 `--kind rhwp샘플`).
+      .filter((document) => (!onlyKinds.length || document.kinds.some((kind) => onlyKinds.includes(kind))) && !document.kinds.some((kind) => excludeKinds.includes(kind)))
+      .map((document) => ({ id: document.id, path: join(REAL_CORPUS_ROOT, document.file) }))
     : files.map((file, index) => ({ id: `F${String(index + 1).padStart(2, '0')}`, path: resolve(file) }))
   installTextMeasure()
   const { rhwp, version } = await loadRhwp()
