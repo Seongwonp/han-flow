@@ -110,6 +110,19 @@ Han-Flow는 V4가 완성될 때까지 개인용으로 사용한다. 아래 항�
 - [ ] Windows 실기 관문(위 2026-09-28 목록의 Windows 11·한/글 왕복) 통과
 - [ ] 설치본 SHA-256, 변경 사항·known limitation을 넣은 GitHub Release 초안 검토
 
+## rhwp(`@rhwp/core`) 판올림 체크리스트
+
+[장기 계획 6.4](long_term_plan_beyond_rhwp.md#64-rhwp-판올림-정책)의 조건을 판을 올릴 때마다 확인한다. 결과는 CHANGELOG에 적는다.
+
+- [ ] `npm run verify:hwp-matrix` 통과(보기 matrix와 `.hwp` → 변환 → 편집 → 저장 → 다시 열기 E2E, 원본 SHA-256 그대로), SVG 보안 검사 통과
+- [ ] 변환 spike 다시 재기(`node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> --manifest tests/fixtures/private/real/manifest.json --exclude-kind rhwp샘플`):
+  R 전체 판정·변환 성공·빠진 글자 0·쪽 수 같음·결정성이 앞 판 이상
+- [ ] `npm run corpus:real -- flow --exclude-kind rhwp샘플 --out <dir>`: 변환 → 한 글자 편집 → 저장 → 다시 열기 통과 수가 앞 판 이상
+  (한/글 PC에서는 `--hancom`으로 한/글 열기·쪽 수까지)
+- [ ] 변환본 N1이 앞 판보다 떨어지지 않음(떨어지면 사유 code로 원인 확인 뒤 결정)
+- [ ] 기호 글꼴 PUA 표(`SYMBOL_FONT_PUA_DISPLAY`) 대조
+- [ ] N5(열기·SVG 시간, WASM·앱 크기)를 재서 CHANGELOG에 적음
+
 ## 추가 문서 검증 절차
 
 1. 문서를 저장소 밖의 안전한 경로에 둔다.

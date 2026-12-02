@@ -81,6 +81,21 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 - 알려진 제한: README "알려진 제한" 절
 - 변경 이력: [CHANGELOG.md](../CHANGELOG.md), 검증 기록: [verification_history.md](verification_history.md)
 
+### 2026-12-03 마지막 상태 (이어서 할 때 먼저 확인)
+
+- 장기 계획 **1단계의 핵심 흐름(W0–W8)이 끝났다**: `.hwp` → rhwp로 HWPX 변환 → 변환 점검 → 변환본 편집 세션·복구 → 화면 흐름과
+  변환 보고서 → 패키지 앱 E2E(`verify:hwp-matrix`) → 실제 문서 12종 측정(변환 → 한 글자 편집 → 저장 → 다시 열기 12/12,
+  [기준선 문서](rhwp_baseline_2026-12.md) "1단계 변환 편집 흐름"). 남은 1단계 일은 [다음 작업](next_steps.md) 0절의 S1–S3.
+- **소유자가 할 일**(한/글 2022가 있는 Windows PC):
+  - 흐름 결과물 12종 한/글 열기: `npm run corpus:real -- flow --exclude-kind rhwp샘플 --hancom --out <dir>`
+  - 나란히 비교 다시 재기: `corpus:side-by-side`를 `--hancom --exclude-kind rhwp샘플`로
+  - N4(한/글 PDF 시각 비교)를 실제 문서 10종 이상으로 넓히기
+  - 한/글에서 다시 저장한 개인정보 없는 공개 `.hwp` fixture 1–2종 만들기(지금 공개 fixture는 변환 뒤 쪽 수가 바뀌어 E2E에서만 알림으로 낮춤)
+  - 설치본(`npm run package:win:installer`)으로 변환 편집 흐름 직접 써 보기
+- commit 작성자는 이제 `SeongwonP <swp2013@naver.com>`이다(2절).
+- 한/글 설치 PC에서 `pdftotext`는 Git for Windows의 Xpdf가 먼저 잡힐 수 있다. 한글을 버리지 않게 늘 `-enc UTF-8`을 붙인다.
+- parser·decoder 출력이 바뀌면 `npm run verify:corpus`를 돌려 공개 corpus 기대값을 확인한다(개요 번호 때 기대값이 바뀐 적 있음).
+
 ### 2026-12-01 마지막 상태 (이어서 할 때 먼저 확인)
 
 - 방향: [rhwp를 넘어서는 장기 계획](long_term_plan_beyond_rhwp.md)이 승인되어 **0단계(재는 틀과 기준선)** 진행 중이다. 첫 결과는

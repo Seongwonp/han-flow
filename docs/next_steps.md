@@ -1,8 +1,24 @@
-# 다음 작업 (2026-12-01 기준)
+# 다음 작업 (2026-12-03 기준)
 
 기준 commit: `f95b032` 이후 main. 이 문서는 다음 작업 세션의 시작점이다.
 
-## 0. 지금 하는 일 — rhwp를 넘어서는 장기 계획 0단계
+## 0. 지금 하는 일 — rhwp를 넘어서는 장기 계획 1단계
+
+**1단계(`.hwp`를 열어 고치고 저장한다)** 진행 중. 핵심 흐름 W0–W8(변환 worker·점검, 변환본 편집 세션·복구, 화면 흐름·변환 보고서,
+패키지 앱 E2E, 실제 문서 12종 측정)은 끝났다. 상태와 소유자 할 일은 [인계 문서](handoff.md) 7절 "2026-12-03 마지막 상태", 측정은
+[기준선 문서](rhwp_baseline_2026-12.md) "1단계 변환 편집 흐름".
+
+남은 1단계 일(계획 7절 1단계 완료 기준 대응):
+
+| 항목 | 내용 | 완료 기준 |
+| --- | --- | --- |
+| S1 | 그림·표가 든 문단의 글자 편집(`viewer_decoder.ts` anchor, `editing_capability.ts`, `text_patch.ts`, `style_patch.ts`, `ParagraphInputSurface.tsx`, `composition_input.ts`, `replay_guard.ts`). 작은 IME 실험부터, 실제 IME 확인은 소유자 | N1 종류별 95% 이상, 입력 지연(`benchmark:edit-latency`)이 0단계보다 나빠지지 않음 |
+| S2 | 찾아 바꾸기(하나·모두), 건너뛴 수와 사유, 실행 취소 한 번(`App.tsx`, `range_edit.ts`, `text_patch.ts`, `transaction.ts`, `history.ts`). 복구 기록 판 올림이 필요할 수 있음 | 바꾼 수 + 건너뛴 수 = 찾은 수, 저장본 N3 통과 |
+| S3 | 여러 run에 걸친 글자 모양(`style_patch.ts`, `selection.ts`, `ViewerToolbar.tsx`) | README 제한 항목 해소 |
+
+아래는 0단계 기록이다(남은 0단계 일 포함).
+
+### 0단계 — 재는 틀과 기준선
 
 [rhwp를 넘어서는 장기 계획](long_term_plan_beyond_rhwp.md)(2026-12-01 승인)의 0단계 "재는 틀과 기준선"을 한다. 순서와 완료 기준은
 그 문서 7절에 있다. 요약:
