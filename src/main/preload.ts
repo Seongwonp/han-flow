@@ -15,6 +15,10 @@ import type {
   EditingRangeCommitRequest,
   EditingSplitParagraphRequest,
   EditingSplitTableCellRequest,
+  EditingPrepareHwpConversionRequest,
+  EditingPrepareHwpConversionResult,
+  EditingStartConvertedRequest,
+  EditingStartConvertedResult,
   EditingStartRequest
 } from '../core/editing/editing_contract'
 import { EditingIpcResult, unwrapEditingIpcResult } from '../core/editing/editing_error'
@@ -71,6 +75,11 @@ const api = {
   reportBenchmark: (timing: unknown) => ipcRenderer.invoke('benchmark:complete', timing),
   importDocument: (request: { filePath: string; loadId: string }) => ipcRenderer.invoke('document:import', request),
   startEditing: (request: EditingStartRequest) => invokeEditing('editing:start', request),
+  // 보기 중인 .hwp를 변환해 편집: main이 원본 bytes와 한 번만 쓰는 token을 주고, 변환본을 받아 점검한 뒤 session을 연다.
+  prepareHwpConversion: (request: EditingPrepareHwpConversionRequest) =>
+    invokeEditing<EditingPrepareHwpConversionResult>('editing:prepareHwpConversion', request),
+  startConvertedEditing: (request: EditingStartConvertedRequest) =>
+    invokeEditing<EditingStartConvertedResult>('editing:startConverted', request),
   // main이 [복구]를 고른 기록을 알려 준다. renderer는 원본을 연 뒤 recoverEditing으로 기록을 replay한다.
   onRecoveryStart: (listener: (payload: { filePath: string; journalId: string }) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: { filePath: string; journalId: string }) => listener(payload)

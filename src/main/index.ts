@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto'
 import { readdir, readFile, writeFile } from 'fs/promises'
 import { DocumentImporter } from './document_importer'
 import { DocumentPathNotAllowedError, DocumentPathRegistry } from './document_path_registry'
+import { HwpConversionSessions } from './hwp_conversion_session'
 import { OpenPathRouter, type OpenPathDecision, type OpenPathRequest } from './open_path_router'
 import {
   EditingSessionManager,
@@ -127,6 +128,23 @@ const documentPaths = new DocumentPathRegistry()
 const latestImportLoadIds = new Map<number, string>()
 // 창마다 마지막으로 열기에 성공한 문서 경로. PDF 기본 이름과 창 제목에 쓴다.
 const currentDocumentPaths = new Map<number, string>()
+// 보기 중인 .hwp를 변환해 편집하기(`hwp_conversion_session.ts`). 변환본은 복구 폴더에 두고 원본 .hwp에는 쓰지 않는다.
+const hwpConversions = new HwpConversionSessions({
+  directory: recoveryDirectory,
+  startConverted: (senderId, convertedPath, sessionId, origin) =>
+    editingSessions.startConverted(senderId, convertedPath, sessionId, origin),
+  authorize: async (senderId, filePath) => {
+    try {
+      await documentPaths.authorize(senderId, filePath)
+    } catch (reason) {
+      if (!(reason instanceof DocumentPathNotAllowedError)) throw reason
+      throw new EditingOperationError('EDITING_INVALID_REQUEST', reason.message)
+    }
+  },
+  currentDocumentPath: (senderId) => currentDocumentPaths.get(senderId),
+  openWithHanflow: (senderId, filePath) => documentImporter.decodeForCheck(senderId, filePath),
+  samePath
+})
 
 function setCurrentDocumentPath(senderId: number, filePath: string | undefined): void {
   if (filePath) currentDocumentPaths.set(senderId, filePath)
@@ -2299,6 +2317,7 @@ function createWindow(initialOpen?: OpenPathRequest): BrowserWindow {
     documentImporter.cancel(senderId)
     // 닫기 확인을 거친 창은 이미 끝냈다. 그 밖의 경우(renderer 비정상 종료 등)는 window-all-closed가 정리를 기다린다.
     void editingSessions.stop(senderId)
+    hwpConversions.forget(senderId)
     documentPaths.forget(senderId)
     latestImportLoadIds.delete(senderId)
     currentDocumentPaths.delete(senderId)
@@ -2619,6 +2638,7 @@ app.whenReady().then(() => {
     latestImportLoadIds.set(sender.id, importRequest.loadId)
     // renderer는 새 문서를 열기 전에 이전 문서를 닫는다. 실패하면 제목·PDF 이름도 문서 없음으로 둔다.
     setCurrentDocumentPath(sender.id, undefined)
+    hwpConversions.forget(sender.id)
     try {
       await documentPaths.authorize(sender.id, importRequest.filePath)
     } catch (reason) {
@@ -2688,6 +2708,18 @@ app.whenReady().then(() => {
     }
     return editingSessions.start(event.sender.id, filePath)
   }))
+
+  // 보기 중인 .hwp 변환 1단계: 창의 지금 문서인지 확인하고 원본을 다시 읽어 한 번만 쓰는 token과 bytes를 준다.
+  ipc.handle('editing:prepareHwpConversion', editingIpcHandler(async (event, request: unknown) => {
+    const filePath = request && typeof request === 'object' ? (request as { filePath?: unknown }).filePath : undefined
+    return hwpConversions.prepare(event.sender.id, filePath)
+  }))
+
+  // 2단계: renderer가 변환한 HWPX를 믿지 않는 입력으로 받아 Han-Flow로 다시 열고, 판정이 ok일 때만 편집 session을 연다.
+  // 창 제목·PDF 이름은 원본 .hwp 경로를 그대로 쓴다(변환본 경로는 복구 폴더라 보이지 않는다).
+  ipc.handle('editing:startConverted', editingIpcHandler((event, request: unknown) =>
+    hwpConversions.startConverted(event.sender.id, request)
+  ))
 
   ipc.handle('editing:recover', editingIpcHandler(async (event, request: unknown) => {
     const journalId = request && typeof request === 'object' ? (request as { journalId?: unknown }).journalId : undefined

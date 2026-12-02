@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환본 편집 세션(1단계 W3)
+
+- main에 `editing:prepareHwpConversion`(일회용 token, 원본 지문)·`editing:startConverted`(크기 한도, 복구 폴더에 원자적 저장, Han-Flow 열기 점검으로 판정을 채워 통과할 때만 세션 시작). 세션 출처 기록(원본 경로·sha256·rhwp 판), 기본 저장 이름 `<원본>.hwpx`, 원본 `.hwp` 보호, 복구 journal header v6(v1–5 그대로 읽음). 변환본 복구와 화면 연결은 다음 작업
+
 ### .hwp 변환 작업자(1단계 W2)
 
 - rhwp Web Worker에 `convert-hwpx`(쪽별 글자 census → `exportHwpxWithReport` → 다시 열기 → census 비교, 글은 worker 밖으로 내보내지 않음)와 보기용과 따로 쓰는 변환 adapter(시간 제한 120초, 실패는 code로). 아직 화면에는 연결하지 않음

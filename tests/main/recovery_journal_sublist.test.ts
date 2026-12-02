@@ -75,7 +75,7 @@ describe('subList·각주 편집의 복구 기록', () => {
     const header = createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test')
     const decoded = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(header), ...entries.map(encodeRecoveryRecord)]))
     expect(decoded.header.version).toBe(RECOVERY_JOURNAL_VERSION)
-    expect(RECOVERY_JOURNAL_VERSION).toBe(5)
+    expect(RECOVERY_JOURNAL_VERSION).toBe(6)
     const replayed = (await EditingEngine.open(source)).engine
     await replayed.replay(decoded.entries)
     expect(replayed.status()).toMatchObject({ revision: engine.status().revision, isDirty: true })
@@ -131,7 +131,8 @@ describe('subList·각주 편집의 복구 기록', () => {
     const entries = engine.takeJournal()
     expect(entries.filter((entry) => entry.type === 'commit').flatMap((entry) => entry.type === 'commit' ? entry.transaction.commands.map((command) => command.type) : []))
       .toEqual(['insert-endnote', 'replace-text', 'insert-footnote', 'replace-text', 'insert-footnote', 'replace-text', 'replace-paragraph-fragment', 'delete-endnote'])
-    const header = createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test')
+    // version 6(변환 출처 header)에서도 command 형식은 같으므로 version 5 기록 그대로 replay한다.
+    const header = { ...createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test'), version: 5 }
     const decoded = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(header), ...entries.map(encodeRecoveryRecord)]))
     expect(decoded.header.version).toBe(5)
     const replayed = (await EditingEngine.open(source)).engine

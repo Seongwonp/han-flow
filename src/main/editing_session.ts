@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { lstat, stat, unlink } from 'fs/promises'
+import { lstat, rm, rmdir, stat, unlink } from 'fs/promises'
 import { basename, dirname, extname, join, resolve } from 'path'
 import { Worker, type ResourceLimits } from 'worker_threads'
 import {
@@ -48,6 +48,7 @@ import {
   RECOVERY_JOURNAL_VERSION,
   RecoveryJournalWriter,
   sameFingerprint,
+  type RecoveryConversionOrigin,
   type RecoveryJournalEntry,
   type RecoveryJournalHeader,
   type RecoveryJournalLimits
@@ -223,6 +224,14 @@ function resourceExhaustedError(limitMb: number | undefined): EditingOperationEr
   )
 }
 
+/**
+ * 변환 session이 끝나면 복구 폴더에 둔 변환본을 지운다. 폴더가 비면 폴더도 지운다(복구 기록이 남아 있으면 폴더는 남는다).
+ */
+async function removeConvertedSource(convertedPath: string): Promise<void> {
+  await rm(convertedPath, { force: true })
+  await rmdir(dirname(convertedPath)).catch(() => undefined)
+}
+
 function assertHwpxPath(filePath: string): void {
   if (typeof filePath !== 'string' || extname(filePath).toLowerCase() !== '.hwpx') {
     throw new EditingOperationError(
@@ -382,6 +391,8 @@ interface EditingSession {
   /** 복구 기록(복구 기록을 켠 경우) */
   journal?: RecoveryJournalWriter
   journalId?: string
+  /** `.hwp`를 변환해 연 session이면 원본 출처. 이때 `sourcePath`는 복구 폴더의 변환본이다. */
+  origin?: RecoveryConversionOrigin
 }
 
 /** 문서를 바꾸지 않는 요청. 그 밖의 요청은 응답 전까지 dirty일 수 있다고 본다. */
@@ -515,6 +526,14 @@ export class EditingSessionManager {
       throw new EditingOperationError('EDITING_RECOVERY_FAILED', '복구 기록을 찾을 수 없습니다.', 'none')
     }
     const { candidate, bytes } = read
+    if (candidate.header.conversion) {
+      // 변환 session 복구(변환본으로 다시 열기, 다시 변환하지 않음)는 아직 연결하지 않았다. 기록·변환본은 그대로 둔다.
+      throw new EditingOperationError(
+        'EDITING_RECOVERY_FAILED',
+        '변환한 .hwp 문서의 편집 복구는 아직 지원하지 않습니다. 복구 기록은 그대로 보관합니다.',
+        'none'
+      )
+    }
     assertHwpxPath(candidate.header.sourcePath)
     const engine = this.createEngine()
     let session: EditingSession
@@ -582,13 +601,38 @@ export class EditingSessionManager {
   private replaceSession(senderId: number, session: EditingSession): void {
     const previous = this.sessions.get(senderId)
     this.sessions.set(senderId, session)
-    if (previous) {
-      void this.track(previous.journal?.discard())
-      void this.track(previous.engine.stop())
-    }
+    if (previous) void this.track(this.discardSession(previous))
   }
 
-  async start(senderId: number, filePath: string): Promise<EditingStartResult> {
+  /** 정상 종료한 session의 기록을 지우고 worker를 끝낸다. 변환 session이면 변환본도 지운다. */
+  private discardSession(session: EditingSession): Promise<void> {
+    return Promise.all([session.journal?.discard(), session.engine.stop()]).then(async () => {
+      if (session.origin) await removeConvertedSource(session.sourcePath)
+    })
+  }
+
+  start(senderId: number, filePath: string): Promise<EditingStartResult> {
+    return this.startSession(senderId, filePath)
+  }
+
+  /**
+   * `.hwp` 변환본으로 편집 session을 시작한다(`hwp_conversion_session.ts`가 판정 `ok` 뒤에만 부른다). `sessionId`는 변환본을 둔
+   * 복구 폴더 이름과 같아 복구 기록도 그 폴더에 쓴다. 기록 header(version 6)에 원본 출처를 담는다.
+   */
+  startConverted(
+    senderId: number,
+    convertedPath: string,
+    sessionId: string,
+    origin: RecoveryConversionOrigin
+  ): Promise<EditingStartResult> {
+    return this.startSession(senderId, convertedPath, { sessionId, origin })
+  }
+
+  private async startSession(
+    senderId: number,
+    filePath: string,
+    conversion?: { sessionId: string; origin: RecoveryConversionOrigin }
+  ): Promise<EditingStartResult> {
     const generation = this.generation(senderId)
     return this.enqueue(senderId, async () => {
       if (this.generation(senderId) !== generation) throw sessionExpiredError()
@@ -610,17 +654,24 @@ export class EditingSessionManager {
         void this.track(engine.stop())
         throw sessionExpiredError()
       }
-      const id = this.createSessionId()
+      const id = conversion?.sessionId ?? this.createSessionId()
       const session: EditingSession = {
         id,
         sourcePath: started.value.sourcePath,
         status: started.status,
         pendingMutations: 0,
         engine,
+        ...(conversion ? { origin: conversion.origin } : {}),
         ...this.createJournal(
           senderId,
           id,
-          createRecoveryJournalHeader(started.value.sourcePath, started.value.source, this.recovery?.appVersion ?? '')
+          createRecoveryJournalHeader(
+            started.value.sourcePath,
+            started.value.source,
+            this.recovery?.appVersion ?? '',
+            Date.now(),
+            conversion?.origin
+          )
         )
       }
       this.replaceSession(senderId, session)
@@ -725,6 +776,11 @@ export class EditingSessionManager {
 
   suggestedSaveAsPath(senderId: number, sessionId: string): string {
     const session = this.requireSession(senderId, sessionId)
+    // 변환 session은 원본 `.hwp` 옆에 같은 이름의 `.hwpx`를 권한다(변환본 경로는 복구 폴더라 권하지 않는다).
+    if (session.origin) {
+      const original = session.origin.originalPath
+      return join(dirname(original), `${basename(original, extname(original))}.hwpx`)
+    }
     const sourcePath = session.sourcePath
     const extension = extname(sourcePath)
     const stem = basename(sourcePath, extension)
@@ -733,6 +789,12 @@ export class EditingSessionManager {
 
   currentSessionId(senderId: number): string | undefined {
     return this.sessions.get(senderId)?.id
+  }
+
+  /** 창의 편집 session이 `.hwp` 변환본이면 원본 출처. */
+  currentOrigin(senderId: number): RecoveryConversionOrigin | undefined {
+    const origin = this.sessions.get(senderId)?.origin
+    return origin ? { ...origin } : undefined
   }
 
   isDirty(senderId: number, sessionId?: string): boolean {
@@ -747,9 +809,14 @@ export class EditingSessionManager {
     )
   }
 
-  /** 원본 보호 대상: 열려 있는 모든 편집 session의 원본 경로. PDF 내보내기도 같은 목록을 쓴다. */
+  /**
+   * 원본 보호 대상: 열려 있는 모든 편집 session의 원본 경로. 변환 session은 변환본과 원본 `.hwp`를 모두 담는다(원본에는 쓰지 않는다).
+   * PDF 내보내기도 같은 목록을 쓴다.
+   */
   protectedSourcePaths(): string[] {
-    return [...this.sessions.values()].map((session) => session.sourcePath)
+    return [...this.sessions.values()].flatMap((session) =>
+      session.origin ? [session.sourcePath, session.origin.originalPath] : [session.sourcePath]
+    )
   }
 
   /**
@@ -828,9 +895,7 @@ export class EditingSessionManager {
     this.queues.delete(senderId)
     this.generations.set(senderId, this.generation(senderId) + 1)
     if (!session) return Promise.resolve()
-    return this.track(
-      Promise.all([session.journal?.discard(), session.engine.stop()]).then(() => undefined)
-    )
+    return this.track(this.discardSession(session))
   }
 
   /** stop·session 교체가 시작한 기록 삭제·worker 종료가 모두 끝날 때까지 기다린다(앱 종료 전). */
@@ -878,10 +943,18 @@ export class EditingSessionManager {
           this.sessions.delete(senderId)
           const journal = session.journal
           const journalId = session.journalId
-          if (!journal || !journalId) continue
+          // 되살릴 기록이 없는 변환 session은 변환본을 남겨 둘 까닭이 없다.
+          const dropConverted = (): Promise<void> | undefined =>
+            session.origin ? handle.whenTerminated().then(() => removeConvertedSource(session.sourcePath)) : undefined
+          if (!journal || !journalId) {
+            void this.track(dropConverted())
+            continue
+          }
           void journal.retain().then(() => {
             if (journal.hasFile) {
               this.recovery?.onSessionLost?.({ senderId, journalId, sourcePath: session.sourcePath, reason })
+            } else {
+              void this.track(dropConverted())
             }
           })
         }

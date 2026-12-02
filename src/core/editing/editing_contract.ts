@@ -1,3 +1,4 @@
+import type { HwpConversionMeasurement, HwpConversionReport } from '../document/hwp_conversion'
 import { ViewerDocument } from '../document/viewer_document'
 import type { ViewerDocumentPatch } from '../document/viewer_document_patch'
 import { EditorSelection } from './transaction'
@@ -24,6 +25,31 @@ export interface EditingStartResult extends EditingHistoryStatus {
   /** 이 문서 projection의 번호. 뒤이은 편집 결과의 patch는 이 번호부터 이어진다. */
   projectionId: number
 }
+
+/** 보기 중인 `.hwp`를 변환해 편집하기 1단계: main이 원본을 다시 읽어 bytes와 한 번만 쓰는 token을 준다. */
+export interface EditingPrepareHwpConversionRequest {
+  filePath: string
+}
+
+export interface EditingPrepareHwpConversionResult {
+  /** `editing:startConverted`에 한 번만 쓸 수 있다. */
+  token: string
+  /** main이 방금 다시 읽은 원본 `.hwp` bytes. renderer 변환 worker에 넘긴다. */
+  bytes: Uint8Array
+}
+
+/** 2단계: renderer 변환 worker가 만든 HWPX bytes와 측정값. main은 bytes를 믿지 않고 전체 preflight·decoder로 다시 연다. */
+export interface EditingStartConvertedRequest {
+  token: string
+  hwpx: Uint8Array
+  /** `hanflow`는 main이 채운다(renderer 값은 무시한다). */
+  measurement: HwpConversionMeasurement
+}
+
+/** 판정이 `ok`면 변환본으로 편집 session을 시작하고, `blocked`면 변환본을 지우고 보고서만 돌려준다. */
+export type EditingStartConvertedResult =
+  | ({ outcome: 'started'; report: HwpConversionReport } & EditingStartResult)
+  | { outcome: 'blocked'; report: HwpConversionReport }
 
 export interface EditingCommitRequest {
   sessionId: string

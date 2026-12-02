@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto'
 import { constants, createReadStream } from 'fs'
-import { lstat, mkdir, open, readdir, rename, rm, stat, type FileHandle } from 'fs/promises'
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, stat, type FileHandle } from 'fs/promises'
 import { basename, dirname, join, resolve, win32 } from 'path'
 import { isTableCaretAnchorId } from '../core/editing/empty_paragraph_anchor'
 import { FORWARD_EDIT_COMMAND_TYPES } from '../core/editing/replay_guard'
@@ -34,6 +34,10 @@ import { crc32 } from '../core/parser/source_package'
  *     쪽마다 새로 매기는(`ON_PAGE`) 구역의 각주 넣기·지우기, 번호가 든 각주·미주 첫 문단 나눔, 메모 본문 글자·문단 모양은 이전과
  *     같은 command 형식이지만 이전 앱이 replay하면 거부하므로 함께 올렸다. version 1~4 기록도 그대로 읽어 replay하며, 그 기록에
  *     미주 command가 있으면 구조 오류(격리)다. version 4까지만 아는 앱은 version 5 기록을 `unsupported-version`으로 보고 손대지 않는다.
+ *   - 6(2026-12-02): header에 `.hwp` 변환 출처(`conversion`: 원본 `.hwp` 경로·크기·수정 시각·SHA-256, 변환기와 판, 변환 시각)를
+ *     담을 수 있다. 이때 `sourcePath`는 원본 `.hwp`가 아니라 복구 폴더에 둔 변환본(`converted.hwpx`)이고, 기록은 그 변환본 bytes에
+ *     묶인다. command 형식은 version 5와 같다. version 1~5 기록도 그대로 읽으며 그 header에 `conversion`이 있으면 구조 오류다.
+ *     version 5까지만 아는 앱은 version 6 기록을 `unsupported-version`으로 보고 손대지 않는다(변환본을 원본처럼 다루지 않게).
  *
  * 읽는 곳
  *   - main process(앱 시작·문서 열기·편집 엔진 종료 뒤 제안)는 첫 record(header)만 읽는다(`readRecoveryJournalHeader`).
@@ -46,7 +50,7 @@ import { crc32 } from '../core/parser/source_package'
  */
 
 export const RECOVERY_JOURNAL_FORMAT = 'han-flow-recovery-journal'
-export const RECOVERY_JOURNAL_VERSION = 5
+export const RECOVERY_JOURNAL_VERSION = 6
 export const RECOVERY_JOURNAL_FILE = 'journal.hfj'
 export const RECOVERY_DIRECTORY_NAME = 'recovery'
 /** 빠르게 입력하는 동안 디스크에 내리는 최소 간격. 최악의 손실 구간은 이 간격 + fdatasync 시간이다. */
@@ -80,6 +84,20 @@ export interface RecoverySourceFingerprint {
   sha256: string
 }
 
+/** `.hwp`를 HWPX로 변환해 연 편집 session의 출처(version 6 header). 문서 글자는 담지 않는다. */
+export interface RecoveryConversionOrigin {
+  /** 원본 `.hwp` 절대 경로. 이 파일에는 쓰지 않는다. */
+  originalPath: string
+  originalSize: number
+  originalMtimeMs: number
+  originalSha256: string
+  converter: '@rhwp/core'
+  /** 변환에 쓴 `@rhwp/core` 판 */
+  converterVersion: string
+  /** 변환본을 받아 편집을 시작한 시각 */
+  convertedAt: number
+}
+
 export interface RecoveryJournalHeader {
   type: 'header'
   format: typeof RECOVERY_JOURNAL_FORMAT
@@ -90,6 +108,8 @@ export interface RecoveryJournalHeader {
   sourceMtimeMs: number
   sourceSha256: string
   startedAt: number
+  /** version 6부터: `.hwp` 변환 session이면 원본 출처. 이때 `sourcePath`는 변환본이다. */
+  conversion?: RecoveryConversionOrigin
 }
 
 export type RecoveryJournalEntry =
@@ -133,9 +153,10 @@ export function createRecoveryJournalHeader(
   sourcePath: string,
   source: RecoverySourceFingerprint,
   appVersion: string,
-  startedAt = Date.now()
+  startedAt = Date.now(),
+  conversion?: RecoveryConversionOrigin
 ): RecoveryJournalHeader {
-  return {
+  const header: RecoveryJournalHeader = {
     type: 'header',
     format: RECOVERY_JOURNAL_FORMAT,
     version: RECOVERY_JOURNAL_VERSION,
@@ -146,6 +167,8 @@ export function createRecoveryJournalHeader(
     sourceSha256: source.sha256,
     startedAt
   }
+  if (conversion) header.conversion = { ...conversion, originalPath: resolve(conversion.originalPath) }
+  return header
 }
 
 /** record 하나를 `<길이>:<crc32>:<json>\n` 한 줄로 만든다. */
@@ -180,6 +203,7 @@ const VERSION_SPECS: ReadonlyMap<number, RecoveryJournalVersionSpec> = new Map([
   [2, { commandTypes: VERSION_3_COMMAND_TYPES, tableCaretAnchors: false }],
   [3, { commandTypes: VERSION_3_COMMAND_TYPES, tableCaretAnchors: true }],
   [4, { commandTypes: VERSION_4_COMMAND_TYPES, tableCaretAnchors: true }],
+  [5, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }]
 ])
 
@@ -265,7 +289,40 @@ function validateHeader(value: unknown): RecoveryJournalHeader {
   ) {
     throw new RecoveryJournalError('malformed', '복구 기록 header 값이 올바르지 않습니다.')
   }
+  if (value['conversion'] !== undefined && (value['version'] < 6 || !isConversionOrigin(value['conversion']))) {
+    throw new RecoveryJournalError('malformed', '복구 기록 header의 변환 출처가 올바르지 않습니다.')
+  }
   return value as unknown as RecoveryJournalHeader
+}
+
+/** 변환 출처 값의 형식. 판 문자열은 짧은 printable ASCII만 받는다. */
+function isConversionOrigin(value: unknown): value is RecoveryConversionOrigin {
+  return (
+    isObject(value) &&
+    typeof value['originalPath'] === 'string' &&
+    resolve(value['originalPath']) === value['originalPath'] &&
+    isRevision(value['originalSize']) &&
+    Number.isFinite(value['originalMtimeMs']) &&
+    typeof value['originalSha256'] === 'string' &&
+    /^[0-9a-f]{64}$/.test(value['originalSha256']) &&
+    value['converter'] === '@rhwp/core' &&
+    typeof value['converterVersion'] === 'string' &&
+    /^[\x20-\x7e]{1,64}$/.test(value['converterVersion']) &&
+    Number.isFinite(value['convertedAt'])
+  )
+}
+
+function sameConversion(left: RecoveryConversionOrigin | undefined, right: RecoveryConversionOrigin | undefined): boolean {
+  if (!left || !right) return left === right
+  return (
+    left.originalPath === right.originalPath &&
+    left.originalSize === right.originalSize &&
+    left.originalMtimeMs === right.originalMtimeMs &&
+    left.originalSha256 === right.originalSha256 &&
+    left.converter === right.converter &&
+    left.converterVersion === right.converterVersion &&
+    left.convertedAt === right.convertedAt
+  )
 }
 
 function validateEntry(value: unknown, spec: RecoveryJournalVersionSpec): RecoveryJournalEntry {
@@ -382,7 +439,8 @@ function sameHeader(left: RecoveryJournalHeader, right: RecoveryJournalHeader): 
     left.sourceSize === right.sourceSize &&
     left.sourceMtimeMs === right.sourceMtimeMs &&
     left.sourceSha256 === right.sourceSha256 &&
-    left.startedAt === right.startedAt
+    left.startedAt === right.startedAt &&
+    sameConversion(left.conversion, right.conversion)
   )
 }
 
@@ -773,7 +831,7 @@ export class RecoveryJournalWriter {
     this.wantFile = false
     this.unflushed = []
     this.clearTimer()
-    return this.enqueue(() => this.removeFile())
+    return this.enqueue(() => this.removeDirectory())
   }
 
   /** 비정상 종료(worker 중단): 남은 record를 내리고 파일을 닫되 지우지 않는다. */
@@ -844,7 +902,17 @@ export class RecoveryJournalWriter {
     await file?.close().catch(() => undefined)
   }
 
+  /**
+   * 기록 파일을 지운다. 폴더가 비면 폴더도 지운다. 변환 session의 변환본(`converted.hwpx`)처럼 같은 폴더에 둔 다른 파일은
+   * session이 살아 있는 동안 남긴다(저장 직후·처음 상태로 되돌림·한도 초과). 정상 종료(`discard`)만 폴더째 지운다.
+   */
   private async removeFile(): Promise<void> {
+    await this.closeFile()
+    await rm(this.filePath, { force: true })
+    await rmdir(this.directory).catch(() => undefined)
+  }
+
+  private async removeDirectory(): Promise<void> {
     await this.closeFile()
     await rm(this.directory, { recursive: true, force: true })
   }

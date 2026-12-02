@@ -133,7 +133,7 @@ describe('복구 기록 형식', () => {
       return { ...entry, transaction: { ...entry.transaction, commands: [command] } }
     }
     const v1 = { ...header(), version: 1 }
-    expect(header().version).toBe(5)
+    expect(header().version).toBe(6)
     const legacy = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(v1), encodeRecoveryRecord(table('replace-table-fragment'))]))
     expect(legacy.header.version).toBe(1)
     expect(legacy.entries).toHaveLength(1)
@@ -215,8 +215,75 @@ describe('복구 기록 형식', () => {
     ])).entries).toHaveLength(1)
   })
 
+  test('version 6 header는 .hwp 변환 출처를 담아 되읽고, version 5 기록도 그대로 읽는다', () => {
+    const conversion = {
+      originalPath: join(directory, '원본.hwp'),
+      originalSize: 4096,
+      originalMtimeMs: 7,
+      originalSha256: 'b'.repeat(64),
+      converter: '@rhwp/core' as const,
+      converterVersion: '0.9.1',
+      convertedAt: 9
+    }
+    const converted = createRecoveryJournalHeader(source, { size: 12, mtimeMs: 1, sha256: 'a'.repeat(64) }, '1.0.0', 5, conversion)
+    expect(converted).toMatchObject({ version: 6, conversion })
+    const bytes = Buffer.concat([encodeRecoveryRecord(converted), encodeRecoveryRecord(commit(1, '가'))])
+    expect(decodeRecoveryJournal(bytes).header).toEqual(converted)
+    expect(decodeRecoveryJournalHeader(bytes)).toEqual(converted)
+    expect(decodeRecoveryJournalFor(converted, bytes).entries).toEqual([commit(1, '가')])
+    // 출처가 다르면 제안할 때 본 header와 다른 기록이다.
+    expect(() => decodeRecoveryJournalFor({ ...converted, conversion: { ...conversion, converterVersion: '0.9.2' } }, bytes))
+      .toThrow(expect.objectContaining({ reason: 'malformed' }))
+    expect(() => decodeRecoveryJournalFor(header(), Buffer.concat([encodeRecoveryRecord({ ...header(), conversion }), encodeRecoveryRecord(commit(1, '가'))])))
+      .toThrow(expect.objectContaining({ reason: 'malformed' }))
+    // 출처 없는 version 6 header(보통 HWPX session)
+    expect(header()).not.toHaveProperty('conversion')
+    expect(decodeRecoveryJournal(journal([commit(1, '가')])).header).toEqual(header())
+
+    // version 5 기록(출처 없음)은 그대로 읽고, version 5에 출처가 있으면 구조 오류다.
+    const v5 = { ...header(), version: 5 }
+    expect(decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(v5), encodeRecoveryRecord(commit(1, '가'))])).header).toEqual(v5)
+    expect(() => decodeRecoveryJournalHeader(encodeRecoveryRecord({ ...v5, conversion })))
+      .toThrow(expect.objectContaining({ reason: 'malformed' }))
+
+    // 출처 값 형식
+    for (const broken of [
+      { ...conversion, originalPath: '원본.hwp' },
+      { ...conversion, originalSha256: 'z'.repeat(64) },
+      { ...conversion, converter: 'other' },
+      { ...conversion, converterVersion: '' },
+      { ...conversion, converterVersion: '가' },
+      { ...conversion, originalSize: -1 },
+      { ...conversion, convertedAt: undefined },
+      'conversion'
+    ]) {
+      expect(() => decodeRecoveryJournalHeader(encodeRecoveryRecord({ ...converted, conversion: broken as never })))
+        .toThrow(expect.objectContaining({ reason: 'malformed' }))
+    }
+  })
+
+  test('기록을 지울 때 같은 폴더의 변환본은 session이 끝날 때만 지운다', async () => {
+    const root = join(directory, 'converted-sibling')
+    const sessionDirectory = join(root, SESSION)
+    mkdirSync(sessionDirectory, { recursive: true })
+    const converted = join(sessionDirectory, 'converted.hwpx')
+    writeFileSync(converted, 'converted bytes')
+    const writer = new RecoveryJournalWriter(sessionDirectory, header(), { flushIntervalMs: 0 })
+    writer.append([commit(1, '가')], true)
+    await writer.flush()
+    expect(existsSync(join(sessionDirectory, RECOVERY_JOURNAL_FILE))).toBe(true)
+    // 처음 상태로 돌아가면 기록 파일만 지운다.
+    writer.append([{ type: 'undo', revision: 2, at: 2 }], false)
+    await writer.flush()
+    expect(existsSync(join(sessionDirectory, RECOVERY_JOURNAL_FILE))).toBe(false)
+    expect(existsSync(converted)).toBe(true)
+    // 정상 종료는 폴더째 지운다.
+    await writer.discard()
+    expect(existsSync(sessionDirectory)).toBe(false)
+  })
+
   test('다른 형식 version은 거부한다', () => {
-    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 6 }), encodeRecoveryRecord(commit(1, '가'))])
+    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 7 }), encodeRecoveryRecord(commit(1, '가'))])
     expect(() => decodeRecoveryJournal(bytes)).toThrow(expect.objectContaining({ reason: 'unsupported-version' }))
   })
 

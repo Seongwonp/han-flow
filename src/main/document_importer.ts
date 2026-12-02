@@ -111,6 +111,18 @@ export class DocumentImporter {
     return this.importHwpx(request, context)
   }
 
+  /**
+   * 믿지 않는 HWPX(renderer가 `.hwp`에서 변환한 bytes를 main이 쓴 파일)를 preflight + 전체 디코딩으로 연다.
+   * 가져오기와 같은 한도·timeout의 decoder worker에서 돌고, 그 창의 다른 디코딩은 멈춘다.
+   */
+  async decodeForCheck(senderId: number, filePath: string): Promise<ViewerDocument> {
+    // package preflight(entry 수·크기·경로·암호화)는 worker 안 `HwpxPackageReader.open`이 다시 하지만, 한도를 넘는 파일은
+    // worker를 띄우기 전에 여기서 거른다.
+    const reader = await HwpxPackageReader.open(filePath)
+    await reader.index()
+    return (await this.decodeInWorker(senderId, filePath)).document
+  }
+
   cancel(senderId: number): void {
     this.activeLoadIds.delete(senderId)
     this.stopDecoder(senderId)
