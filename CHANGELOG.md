@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환 작업자(1단계 W2)
+
+- rhwp Web Worker에 `convert-hwpx`(쪽별 글자 census → `exportHwpxWithReport` → 다시 열기 → census 비교, 글은 worker 밖으로 내보내지 않음)와 보기용과 따로 쓰는 변환 adapter(시간 제한 120초, 실패는 code로). 아직 화면에는 연결하지 않음
+
 ### .hwp 변환 점검: 자리 표시 진단은 알림
 
 - 개체 자리 표시 진단만 있으면 막지 않고 `HANFLOW_PLACEHOLDERS`로 알림(소유자 결정). 실제 문서 12종 판정 6/12 → 12/12 통과

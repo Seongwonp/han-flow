@@ -11,10 +11,12 @@ class FakeWorker {
   onmessage: ((event: MessageEvent<HwpWorkerResponse>) => void) | null = null
   onerror: ((event: ErrorEvent) => void) | null = null
   sent: HwpWorkerRequest[] = []
+  transfers: Transferable[][] = []
   terminated = false
 
-  postMessage(message: HwpWorkerRequest): void {
+  postMessage(message: HwpWorkerRequest, transfer: Transferable[] = []): void {
     this.sent.push(message)
+    this.transfers.push(transfer)
   }
 
   terminate(): void {
@@ -76,4 +78,46 @@ test('HWP 작업이 제한 시간을 넘으면 Worker를 강제 종료한다', a
   await expect(pending).rejects.toMatchObject<HwpWorkerError>({ code: 'HWP_TIMEOUT' })
   expect(worker.terminated).toBe(true)
   jest.useRealTimers()
+})
+
+test('HWPX 변환 요청은 op 이름과 transfer 목록을 그대로 넘기고 결과를 돌려준다', async () => {
+  const worker = new FakeWorker()
+  const client = new HwpWorkerClient(() => worker)
+  client.start()
+  const bytes = new ArrayBuffer(4)
+  const wasm = new ArrayBuffer(8)
+  const pending = client.request('convert-hwpx', { bytes, wasm }, 120_000, [bytes, wasm])
+  const [request] = worker.sent
+  expect(request.operation).toBe('convert-hwpx')
+  expect(worker.transfers[0]).toEqual([bytes, wasm])
+  const hwpx = new ArrayBuffer(2)
+  worker.respond({ id: request.id, ok: true, result: { hwpx, measurement: { exportOk: true } } })
+  await expect(pending).resolves.toEqual({ hwpx, measurement: { exportOk: true } })
+})
+
+test('HWPX 변환이 제한 시간을 넘으면 HWP_TIMEOUT으로 끝내고 Worker를 종료한다', async () => {
+  jest.useFakeTimers()
+  try {
+    const worker = new FakeWorker()
+    const client = new HwpWorkerClient(() => worker)
+    client.start()
+    const pending = client.request('convert-hwpx', {}, 120_000)
+    jest.advanceTimersByTime(119_999)
+    expect(worker.terminated).toBe(false)
+    jest.advanceTimersByTime(1)
+    await expect(pending).rejects.toMatchObject<HwpWorkerError>({ code: 'HWP_TIMEOUT' })
+    expect(worker.terminated).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('HWPX 변환 중 Worker가 죽으면 HWP_WORKER_CRASHED로 알린다', async () => {
+  const worker = new FakeWorker()
+  const client = new HwpWorkerClient(() => worker)
+  client.start()
+  const pending = client.request('convert-hwpx', {}, 120_000)
+  worker.onerror?.({ message: '' } as ErrorEvent)
+  await expect(pending).rejects.toMatchObject<HwpWorkerError>({ code: 'HWP_WORKER_CRASHED' })
+  expect(worker.terminated).toBe(true)
 })
