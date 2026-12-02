@@ -173,6 +173,37 @@ describe('검사를 거치는 IPC 등록기', () => {
     expect(warnings).toEqual(['신뢰할 수 없는 IPC 요청을 거부했습니다: pdf:ready (not-main-frame)'])
   })
 
+  // .hwp 변환 편집 두 channel도 다른 편집 channel과 같이 검사를 거친다(원본 bytes를 주고 복구 폴더에 파일을 쓴다).
+  test.each(['editing:prepareHwpConversion', 'editing:startConverted'])(
+    '%s는 검사를 거치는 등록기로만 등록하고, 신뢰하지 않는 창·하위 frame 요청은 handler에 닿지 않는다',
+    async (channel) => {
+      const source = readFileSync(join(__dirname, '../../src/main/index.ts'), 'utf8')
+      expect(source).toContain(`ipc.handle('${channel}'`)
+      expect(readFileSync(join(__dirname, '../../src/main/preload.ts'), 'utf8')).toContain(`'${channel}'`)
+
+      const ipc = fakeIpcMain()
+      const warnings: string[] = []
+      const window = webContents()
+      const guarded = createGuardedIpc(ipc.registrar, policy([window]), (message) => warnings.push(message))
+      const calls: unknown[][] = []
+      guarded.handle(channel, (_event, ...args) => {
+        calls.push(args)
+        return 'ok'
+      })
+      const handler = ipc.handlers.get(channel)!
+      await expect(Promise.resolve(handler(event(window), { filePath: '/문서/a.hwp' }))).resolves.toBe('ok')
+      expect(() => handler(event(webContents(9, frame('https://example.com/'))), { token: 't' })).toThrow(UntrustedIpcSenderError)
+      expect(() => handler(event(window, frame(RENDERER_URL, window.mainFrame, 3)), { token: 't' })).toThrow(UntrustedIpcSenderError)
+      expect(() => handler(event(window, null), { token: 't' })).toThrow(UntrustedIpcSenderError)
+      expect(calls).toEqual([[{ filePath: '/문서/a.hwp' }]])
+      expect(warnings).toEqual([
+        `신뢰할 수 없는 IPC 요청을 거부했습니다: ${channel} (untrusted-window)`,
+        `신뢰할 수 없는 IPC 요청을 거부했습니다: ${channel} (not-main-frame)`,
+        `신뢰할 수 없는 IPC 요청을 거부했습니다: ${channel} (no-sender-frame)`
+      ])
+    }
+  )
+
   // 새 handler가 검사를 빠뜨리지 않도록 main process 코드는 ipcMain에 직접 등록하지 않는다.
   test('src/main은 ipc_guard 밖에서 ipcMain·webContents.ipc에 직접 handler를 등록하지 않는다', () => {
     const directory = join(__dirname, '../../src/main')

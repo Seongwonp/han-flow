@@ -39,16 +39,21 @@ import {
 import {
   createRecoveryJournalHeader,
   discardRecoveryJournal,
+  isOwnConvertedSource,
   isRecoverySessionId,
   quarantineRecoveryJournal,
   readRecoveryJournalBytes,
   RecoveryJournalError,
   recoveryJournalDirectory,
   recoveryJournalIdFor,
+  RECOVERY_JOURNAL_FILE,
   RECOVERY_JOURNAL_VERSION,
   RecoveryJournalWriter,
   sameFingerprint,
+  verifyConversionOriginal,
+  verifyRecoverySource,
   type RecoveryConversionOrigin,
+  type RecoveryOriginalState,
   type RecoveryJournalEntry,
   type RecoveryJournalHeader,
   type RecoveryJournalLimits
@@ -135,15 +140,30 @@ export interface EditingRecoverResult extends EditingStartResult {
   recoveredEdits: number
   /** 기록 마지막 record가 쓰다 끊겨 제외했는지 */
   recoveredTornTail: boolean
+  /**
+   * `.hwp` 변환 session을 되살렸으면 원본 `.hwp` 경로와 그 상태. 기록은 변환본에 묶여 있어 원본이 바뀌었거나(`changed`)
+   * 없어도(`missing`) 복구한다. 상태는 안내에만 쓴다.
+   */
+  conversion?: { originalPath: string; originalState: RecoveryOriginalState }
 }
 
-/** 원본이 기록을 만든 때와 달라 복구를 거절했다. 기록은 그대로 두고 다른 파일에 적용하지 않는다. */
+/**
+ * 원본이 기록을 만든 때와 달라 복구를 거절했다. 기록은 그대로 두고 다른 파일에 적용하지 않는다.
+ * 변환 session이면 원본은 복구 폴더의 변환본(`converted.hwpx`)이고 `converted`가 true다. `state`는 바뀜·없음 구분.
+ */
 export class RecoverySourceChangedError extends EditingOperationError {
   readonly sourceChanged = true
-  constructor() {
+  constructor(
+    readonly state: 'changed' | 'missing' = 'changed',
+    readonly converted = false
+  ) {
     super(
       'EDITING_RECOVERY_FAILED',
-      '원본 문서가 편집을 시작한 때와 달라 복구하지 않았습니다. 복구 기록은 그대로 보관합니다.',
+      converted
+        ? state === 'missing'
+          ? '변환본을 찾을 수 없어 복구하지 않았습니다. 다시 변환한 문서에는 편집 기록을 적용하지 않습니다.'
+          : '변환본이 편집을 시작한 때와 달라 복구하지 않았습니다. 다시 변환한 문서에는 편집 기록을 적용하지 않습니다.'
+        : '원본 문서가 편집을 시작한 때와 달라 복구하지 않았습니다. 복구 기록은 그대로 보관합니다.',
       'none'
     )
   }
@@ -435,12 +455,14 @@ export class EditingSessionManager {
   private createJournal(
     senderId: number,
     sessionId: string,
-    header: RecoveryJournalHeader
+    header: RecoveryJournalHeader,
+    reuse?: { journalId: string }
   ): Pick<EditingSession, 'journal' | 'journalId'> {
     const recovery = this.recovery
     if (!recovery) return {}
-    const journalId = recoveryJournalIdFor(sessionId)
+    const journalId = reuse?.journalId ?? recoveryJournalIdFor(sessionId)
     const journal = new RecoveryJournalWriter(recoveryJournalDirectory(recovery.directory, journalId), header, {
+      replaceExisting: reuse !== undefined,
       flushIntervalMs: recovery.flushIntervalMs,
       limits: recovery.limits,
       onStopped: (reason) => {
@@ -526,15 +548,27 @@ export class EditingSessionManager {
       throw new EditingOperationError('EDITING_RECOVERY_FAILED', '복구 기록을 찾을 수 없습니다.', 'none')
     }
     const { candidate, bytes } = read
-    if (candidate.header.conversion) {
-      // 변환 session 복구(변환본으로 다시 열기, 다시 변환하지 않음)는 아직 연결하지 않았다. 기록·변환본은 그대로 둔다.
-      throw new EditingOperationError(
+    // 변환 session: 그 기록 폴더의 변환본을 그대로 열어 replay한다(다시 변환하지 않는다). 변환본의 크기·수정 시각·SHA-256은
+    // header의 source 값과 같아야 하고, 원본 `.hwp`는 바뀌었거나 없어도 된다(안내만 한다).
+    const origin = candidate.header.conversion
+    if (origin && !isOwnConvertedSource(recovery.directory, journalId, candidate.header)) {
+      const failure = new EditingOperationError(
         'EDITING_RECOVERY_FAILED',
-        '변환한 .hwp 문서의 편집 복구는 아직 지원하지 않습니다. 복구 기록은 그대로 보관합니다.',
+        '복구 기록의 변환본 위치가 올바르지 않아 복구하지 않았습니다.',
         'none'
       )
+      const quarantinePath = await quarantineRecoveryJournal(recovery.directory, journalId).catch(() => undefined)
+      if (quarantinePath) (failure as { quarantinePath?: string }).quarantinePath = quarantinePath
+      throw failure
     }
     assertHwpxPath(candidate.header.sourcePath)
+    if (origin) {
+      // 변환본은 앱이 만든 파일이라 bytes까지 먼저 확인한다(손상된 변환본을 편집 worker가 열다 실패하기 전에 바뀜으로 알린다).
+      // worker도 연 bytes로 다시 확인한다.
+      const convertedState = await verifyRecoverySource(candidate.header, { hash: true })
+      if (convertedState !== 'match') throw new RecoverySourceChangedError(convertedState, true)
+    }
+    const originalState = origin ? await verifyConversionOriginal(origin) : undefined
     const engine = this.createEngine()
     let session: EditingSession
     let replayed: { value: EditingReplayResult; status?: EditingHistoryStatus; journal?: RecoveryJournalEntry[] }
@@ -542,7 +576,9 @@ export class EditingSessionManager {
     try {
       // 원본 SHA-256은 worker가 편집할 package를 연 바로 그 bytes로 계산한다(제안할 때는 크기·수정 시각만 봤다).
       const started = await engine.request<EditingWorkerStartResult>('start', { filePath: candidate.header.sourcePath })
-      if (!sameFingerprint(candidate.header, started.value.source)) throw new RecoverySourceChangedError()
+      if (!sameFingerprint(candidate.header, started.value.source)) {
+        throw new RecoverySourceChangedError('changed', origin !== undefined)
+      }
       const request: EditingWorkerReplayRequest = { header: candidate.header, journal: bytes, limits: recovery.limits }
       replaying = true
       replayed = await engine.request<EditingReplayResult>('replay', request)
@@ -559,17 +595,26 @@ export class EditingSessionManager {
         status: replayed.status,
         pendingMutations: 0,
         engine,
+        ...(origin ? { origin } : {}),
         // 되살린 편집에 이어지는 새 편집은 지금 형식으로 기록하므로 header도 지금 형식 version으로 쓴다(version 1 기록 복구 포함).
-        ...this.createJournal(senderId, id, {
-          ...candidate.header,
-          version: RECOVERY_JOURNAL_VERSION,
-          appVersion: recovery.appVersion || candidate.header.appVersion
-        })
+        // 변환 session은 변환본이 든 그 폴더의 기록을 이어받는다(새 기록으로 원자적으로 바꾼다). 변환본은 session이 끝날 때 지운다.
+        ...this.createJournal(
+          senderId,
+          id,
+          {
+            ...candidate.header,
+            version: RECOVERY_JOURNAL_VERSION,
+            appVersion: recovery.appVersion || candidate.header.appVersion
+          },
+          origin ? { journalId } : undefined
+        )
       }
       // 새 기록을 디스크에 내린 뒤에야 옛 기록을 지운다. 그 사이에 멈추면 두 기록이 남을 뿐 잃지 않는다.
       session.journal?.append(replayed.journal ?? [], replayed.status.isDirty)
       await session.journal?.flush()
-      await discardRecoveryJournal(recovery.directory, journalId)
+      if (!origin) await discardRecoveryJournal(recovery.directory, journalId)
+      // 변환 session이 되살린 뒤 처음 상태와 같으면(새 기록을 쓰지 않았다) 옛 기록 파일만 지우고 변환본은 남긴다.
+      else if (!replayed.status.isDirty) await rm(join(recoveryJournalDirectory(recovery.directory, journalId), RECOVERY_JOURNAL_FILE), { force: true })
       if (this.generation(senderId) !== generation) {
         // 옛 기록을 옮긴 사이 창이 닫혔다. 새 기록은 지우지 않고 남겨 다음 실행에서 복구할 수 있게 한다.
         await session.journal?.retain()
@@ -593,6 +638,7 @@ export class EditingSessionManager {
       recoveredEntries: replayed.value.replayedEntries,
       recoveredEdits: replayed.value.replayedEdits,
       recoveredTornTail: replayed.value.tornTail,
+      ...(origin ? { conversion: { originalPath: origin.originalPath, originalState: originalState ?? 'unchecked' } } : {}),
       ...session.status
     }
   }

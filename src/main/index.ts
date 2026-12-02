@@ -24,7 +24,9 @@ import {
   pruneRecoveryJournals,
   readRecoveryJournalHeader,
   RECOVERY_DIRECTORY_NAME,
+  recoveryDocumentPath,
   scanRecoveryJournals,
+  verifyConversionOriginal,
   verifyRecoverySource,
   type RecoveryJournalCandidate
 } from './recovery_journal'
@@ -2066,7 +2068,7 @@ function captureVisualState(window: BrowserWindow): void {
  */
 const recoveryTestChoice = recoveryChoiceFromTestValue(testValue('HAN_FLOW_E2E_RECOVERY_ACTION'))
 /** 창마다 main이 복구를 시작하라고 보낸 기록. `editing:recover`는 이 기록만 받는다. */
-const pendingRecoveries = new Map<number, { journalId: string; filePath: string }>()
+const pendingRecoveries = new Map<number, { journalId: string; filePath: string; originalPath?: string }>()
 /** 지금 대화상자를 띄운 기록(같은 기록을 두 번 묻지 않는다) */
 const offeringJournals = new Set<string>()
 /** 이번 실행에서 이미 답한 기록. 앱 시작 목록에서 다시 묻지 않는다(문서를 다시 열면 묻는다). */
@@ -2079,6 +2081,8 @@ let startupRecoveryOffered = false
 function journalsInUse(): Set<string> {
   return new Set([
     ...editingSessions.activeJournalIds(),
+    // 변환본을 쓰고 점검하는 중인 폴더(아직 session·기록이 없다). 변환본만 남은 폴더로 보고 지우지 않게 한다.
+    ...hwpConversions.inFlightSessionIds(),
     ...offeringJournals,
     ...[...pendingRecoveries.values()].map(({ journalId }) => journalId)
   ])
@@ -2113,11 +2117,14 @@ async function offerRecovery(
   if (journalsInUse().has(journalId)) return
   offeringJournals.add(journalId)
   try {
+    // 변환 session은 `sourcePath`가 복구 폴더의 변환본이다. 원본 .hwp가 바뀌었거나 없어도 복구할 수 있어 안내만 덧붙인다.
     const state = await verifyRecoverySource(candidate.header)
+    const conversion = candidate.header.conversion
+    const originalState = conversion && state === 'match' ? await verifyConversionOriginal(conversion) : undefined
     if (window.isDestroyed()) return
     const choice = await askRecovery(
       window,
-      state === 'match' ? recoveryOfferDialog(candidate, reason) : recoveryUnavailableDialog(candidate, state)
+      state === 'match' ? recoveryOfferDialog(candidate, reason, originalState) : recoveryUnavailableDialog(candidate, state)
     )
     answeredJournals.add(journalId)
     if (choice === 'discard') {
@@ -2128,10 +2135,17 @@ async function offerRecovery(
     const target = await targetWindow()
     if (!target || target.isDestroyed()) return
     const senderId = target.webContents.id
-    pendingRecoveries.set(senderId, { journalId, filePath: candidate.header.sourcePath })
+    // 변환 session도 renderer는 변환본(HWPX)을 열고 그 위에 기록을 replay한다(다시 변환하지 않는다). 창 제목·PDF 이름에는
+    // 원본 .hwp 경로를 쓰도록 `originalPath`를 함께 보낸다.
+    const originalPath = conversion?.originalPath
+    pendingRecoveries.set(senderId, { journalId, filePath: candidate.header.sourcePath, ...(originalPath ? { originalPath } : {}) })
     await documentPaths.allow(senderId, candidate.header.sourcePath)
     revealWindow(target)
-    target.webContents.send('recovery:start', { filePath: candidate.header.sourcePath, journalId })
+    target.webContents.send('recovery:start', {
+      filePath: candidate.header.sourcePath,
+      journalId,
+      ...(originalPath ? { originalPath } : {})
+    })
   } catch (reason) {
     console.warn('편집 복구 제안 실패:', reason)
   } finally {
@@ -2164,10 +2178,11 @@ async function offerStartupRecoveries(window: BrowserWindow): Promise<void> {
   if (pruned.length) console.warn('보관 기한이 지난 편집 복구 기록을 지웠습니다:', pruned)
   const scan = await scanRecoveryJournals(recoveryDirectory, journalsInUse())
   if (scan.quarantined.length) console.warn('손상된 편집 복구 기록을 격리했습니다:', scan.quarantined)
+  if (scan.removed.length) console.warn('편집 기록 없이 남은 .hwp 변환본을 지웠습니다:', scan.removed)
   for (const candidate of scan.candidates) {
     if (answeredJournals.has(candidate.sessionId)) continue
-    // 시작하며 여는 문서의 기록은 그 문서가 열린 뒤 문서 열기 쪽에서 묻는다.
-    if (initialPaths.some((path) => samePath(path, candidate.header.sourcePath))) continue
+    // 시작하며 여는 문서의 기록은 그 문서가 열린 뒤 문서 열기 쪽에서 묻는다(변환 session은 원본 .hwp로 본다).
+    if (initialPaths.some((path) => samePath(path, recoveryDocumentPath(candidate.header)))) continue
     // 기록 header의 경로는 앱 밖에서 바뀔 수 있다. local 경로가 아니면(UNC·장치 경로 등) 앱 시작 때는 lstat도 하지 않고
     // 남겨 둔다. 사용자가 그 문서를 직접 열면 문서 열기 쪽에서 묻는다.
     if (!isLocalRecoverySourcePath(candidate.header.sourcePath)) continue
@@ -2176,12 +2191,15 @@ async function offerStartupRecoveries(window: BrowserWindow): Promise<void> {
   }
 }
 
-/** 이 창이 방금 연 HWPX 문서에 남은 기록이 있으면 묻는다(가장 최근 기록 하나). */
+/**
+ * 이 창이 방금 연 문서에 남은 기록이 있으면 묻는다(가장 최근 기록 하나). HWPX는 그 파일을 편집한 기록, `.hwp`는 그 파일을
+ * 변환해 편집한 기록(`conversion.originalPath`)을 찾는다.
+ */
 async function offerRecoveryForOpenedDocument(senderId: number, filePath: string): Promise<void> {
   const window = windowsById.get(senderId)
   if (!window || window.isDestroyed()) return
   const scan = await scanRecoveryJournals(recoveryDirectory, journalsInUse())
-  const candidate = scan.candidates.find((entry) => samePath(entry.header.sourcePath, filePath))
+  const candidate = scan.candidates.find((entry) => samePath(recoveryDocumentPath(entry.header), filePath))
   if (!candidate) return
   await offerRecovery(window, candidate, 'open', async () => window)
 }
@@ -2670,12 +2688,14 @@ app.whenReady().then(() => {
       }
     )
     if (result.ok && latestImportLoadIds.get(sender.id) === importRequest.loadId) {
-      setCurrentDocumentPath(sender.id, importRequest.filePath)
       initialOpenWindows.delete(sender.id)
       const pending = pendingRecoveries.get(sender.id)
       if (pending && !samePath(pending.filePath, importRequest.filePath)) pendingRecoveries.delete(sender.id)
-      // 복구하려고 연 문서가 아니면, 같은 원본에 남은 편집 기록이 있는지 확인한다.
-      if (!pendingRecoveries.has(sender.id) && isHwpxPath(importRequest.filePath)) {
+      // 변환 session을 복구하려고 연 변환본이면 창 제목·PDF 이름은 원본 .hwp 경로로 둔다(변환본은 복구 폴더 안이다).
+      const recovering = pendingRecoveries.get(sender.id)
+      setCurrentDocumentPath(sender.id, recovering?.originalPath ?? importRequest.filePath)
+      // 복구하려고 연 문서가 아니면, 같은 원본에 남은 편집 기록이 있는지 확인한다(.hwp는 변환해 편집한 기록).
+      if (!pendingRecoveries.has(sender.id) && isDocumentPath(importRequest.filePath)) {
         void offerRecoveryForOpenedDocument(sender.id, importRequest.filePath)
           .catch((reason) => console.warn('편집 복구 기록 확인 실패:', reason))
       }

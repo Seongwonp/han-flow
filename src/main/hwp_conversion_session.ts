@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto'
 import { mkdir, rm, stat } from 'fs/promises'
-import { extname, join, resolve } from 'path'
+import { extname, resolve } from 'path'
 import {
   createHwpConversionReport,
   type HanflowOpenResult,
@@ -21,6 +21,8 @@ import { writeFileAtomically } from '../core/editing/save_as'
 import { readHwpContainer } from './hwp_file'
 import {
   fingerprintFile,
+  RECOVERY_CONVERTED_FILE,
+  recoveryConvertedPath,
   recoveryJournalDirectory,
   type RecoveryConversionOrigin
 } from './recovery_journal'
@@ -39,7 +41,7 @@ export const MAX_CONVERTED_HWPX_BYTES = 256 * 1024 * 1024
 /** prepare token 유효 시간. 변환 timeout(120초)과 Han-Flow 열기 시간을 넉넉히 덮는다. */
 export const HWP_CONVERSION_TOKEN_TTL_MS = 10 * 60 * 1000
 /** 복구 폴더 안 변환본 이름 */
-export const CONVERTED_HWPX_FILE = 'converted.hwpx'
+export const CONVERTED_HWPX_FILE = RECOVERY_CONVERTED_FILE
 
 const PLACEHOLDER_DIAGNOSTIC_PREFIX = 'HWPX_OBJECT_PLACEHOLDER_'
 
@@ -203,11 +205,13 @@ export function hanflowOpenResult(document: ViewerDocument): HanflowOpenResult {
 
 /** 변환본이 쓰일 경로. 폴더 이름은 편집 session id(=복구 기록 id)다. */
 export function convertedHwpxPath(directory: string, sessionId: string): string {
-  return join(recoveryJournalDirectory(directory, sessionId), CONVERTED_HWPX_FILE)
+  return recoveryConvertedPath(directory, sessionId)
 }
 
 export class HwpConversionSessions {
   private readonly prepared = new Map<string, PreparedConversion>()
+  /** 변환본을 쓰고 점검하는 중인(아직 편집 session이 아닌) 복구 폴더. 남은 기록을 찾을 때 건너뛴다. */
+  private readonly starting = new Set<string>()
   private readonly now: () => number
   private readonly createId: () => string
   private readonly samePath: (left: string, right: string) => boolean
@@ -242,6 +246,14 @@ export class HwpConversionSessions {
       preparedAt: this.now()
     })
     return { token, bytes }
+  }
+
+  /**
+   * 변환본을 쓰고 점검하는 중인 복구 폴더 id. 아직 편집 session도 기록도 없어 기록 검색이 "변환본만 남은 폴더"로 보고 지우지
+   * 않도록 사용 중 목록에 넣는다(`journalsInUse`).
+   */
+  inFlightSessionIds(): string[] {
+    return [...this.starting]
   }
 
   /** 창이 닫히거나 다른 문서를 열면 그 창의 token을 버린다. */
@@ -286,6 +298,24 @@ export class HwpConversionSessions {
     const convertedPath = convertedHwpxPath(this.options.directory, sessionId)
     const sessionDirectory = recoveryJournalDirectory(this.options.directory, sessionId)
     const removeConverted = () => rm(sessionDirectory, { recursive: true, force: true })
+    this.starting.add(sessionId)
+    try {
+      return await this.checkAndStart(senderId, prepared, measurement, hwpx, sessionId, convertedPath, removeConverted)
+    } finally {
+      this.starting.delete(sessionId)
+    }
+  }
+
+  private async checkAndStart(
+    senderId: number,
+    prepared: PreparedConversion,
+    measurement: HwpConversionMeasurement,
+    hwpx: Uint8Array,
+    sessionId: string,
+    convertedPath: string,
+    removeConverted: () => Promise<void>
+  ): Promise<EditingStartConvertedResult> {
+    const sessionDirectory = recoveryJournalDirectory(this.options.directory, sessionId)
     try {
       await mkdir(sessionDirectory, { recursive: true, mode: 0o700 })
       await writeFileAtomically(convertedPath, hwpx)

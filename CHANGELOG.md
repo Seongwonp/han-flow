@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환본 복구(1단계 W4)
+
+- 변환본 편집 중 꺼져도 복구: journal을 그 폴더의 `converted.hwpx`에 다시 적용(지문이 다르면 거부하고 다시 변환하지 않음), `.hwp`를 열 때·앱 시작 때 원본 경로로 복구 제안, 원본이 바뀌었거나 없으면 알림. 편집 기록 없이 변환본만 남은 폴더는 정리. 다른 이름으로 저장 뒤에도 일반 문서처럼 같은 세션을 이어 감
+
 ### .hwp 변환본 편집 세션(1단계 W3)
 
 - main에 `editing:prepareHwpConversion`(일회용 token, 원본 지문)·`editing:startConverted`(크기 한도, 복구 폴더에 원자적 저장, Han-Flow 열기 점검으로 판정을 채워 통과할 때만 세션 시작). 세션 출처 기록(원본 경로·sha256·rhwp 판), 기본 저장 이름 `<원본>.hwpx`, 원본 `.hwp` 보호, 복구 journal header v6(v1–5 그대로 읽음). 변환본 복구와 화면 연결은 다음 작업

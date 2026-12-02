@@ -81,8 +81,9 @@ const api = {
   startConvertedEditing: (request: EditingStartConvertedRequest) =>
     invokeEditing<EditingStartConvertedResult>('editing:startConverted', request),
   // main이 [복구]를 고른 기록을 알려 준다. renderer는 원본을 연 뒤 recoverEditing으로 기록을 replay한다.
-  onRecoveryStart: (listener: (payload: { filePath: string; journalId: string }) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: { filePath: string; journalId: string }) => listener(payload)
+  // .hwp 변환 session이면 filePath는 복구 폴더의 변환본(HWPX)이고 originalPath가 원본 .hwp다(제목용).
+  onRecoveryStart: (listener: (payload: { filePath: string; journalId: string; originalPath?: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { filePath: string; journalId: string; originalPath?: string }) => listener(payload)
     ipcRenderer.on('recovery:start', handler)
     return () => ipcRenderer.removeListener('recovery:start', handler)
   },

@@ -73,3 +73,54 @@ describe('복구 대화상자 문구', () => {
     expect(recoveryChoiceFromTestValue(undefined)).toBeUndefined()
   })
 })
+
+describe('.hwp 변환 session 복구 문구', () => {
+  const converted: RecoveryJournalCandidate = {
+    ...candidate,
+    header: {
+      ...candidate.header,
+      version: 6,
+      sourcePath: '/앱/recovery/0f8fad5b-d9cb-469f-a165-70867728950e/converted.hwpx',
+      conversion: {
+        originalPath: '/문서/계획서.hwp',
+        originalSize: 20,
+        originalMtimeMs: 2,
+        originalSha256: 'b'.repeat(64),
+        converter: '@rhwp/core',
+        converterVersion: '0.9.1',
+        convertedAt: 3
+      }
+    }
+  }
+
+  test('제안은 복구 폴더의 변환본이 아니라 원본 .hwp 이름·위치를 보여 준다', () => {
+    const dialog = recoveryOfferDialog(converted, 'open', 'match')
+    expect(dialog.choices).toEqual(['recover', 'discard', 'later'])
+    expect(dialog.detail).toContain('문서: 계획서.hwp (HWPX로 변환해 편집)')
+    expect(dialog.detail).not.toContain('converted.hwpx')
+    expect(dialog.detail).not.toContain('원본 .hwp 파일이')
+  })
+
+  test('원본 .hwp가 바뀌었거나 없어도 복구를 권하고 그 사실을 알린다', () => {
+    const changed = recoveryOfferDialog(converted, 'startup', 'changed')
+    expect(changed.choices[changed.defaultId]).toBe('recover')
+    expect(changed.detail).toContain('원본 .hwp 파일이 편집을 시작한 뒤 바뀌었습니다.')
+    const missing = recoveryOfferDialog(converted, 'startup', 'missing')
+    expect(missing.choices[missing.defaultId]).toBe('recover')
+    expect(missing.detail).toContain('원본 .hwp 파일을 찾을 수 없습니다')
+    expect(recoveryOfferDialog(converted, 'startup', 'unchecked').detail).not.toContain('원본 .hwp 파일')
+    // 일반 HWPX 기록에는 원본 상태 안내를 붙이지 않는다.
+    expect(recoveryOfferDialog(candidate, 'startup', 'changed').detail).not.toContain('원본 .hwp 파일')
+  })
+
+  test('변환본이 바뀌었거나 없으면 다시 변환한 문서에 적용하지 않는다고 알린다', () => {
+    const changed = recoveryUnavailableDialog(converted, 'changed')
+    expect(changed.message).toBe('변환본이 바뀌어 저장하지 않은 편집 내용을 복구할 수 없습니다.')
+    expect(changed.choices).toEqual(['later', 'discard'])
+    expect(changed.detail).toContain('다시 변환한 문서에는 편집 기록을 적용하지 않습니다.')
+    expect(changed.detail).toContain('계획서.hwp')
+    expect(recoveryUnavailableDialog(converted, 'missing').message).toBe(
+      '변환본을 찾을 수 없어 저장하지 않은 편집 내용을 복구할 수 없습니다.'
+    )
+  })
+})

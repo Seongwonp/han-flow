@@ -38,6 +38,8 @@ import { crc32 } from '../core/parser/source_package'
  *     담을 수 있다. 이때 `sourcePath`는 원본 `.hwp`가 아니라 복구 폴더에 둔 변환본(`converted.hwpx`)이고, 기록은 그 변환본 bytes에
  *     묶인다. command 형식은 version 5와 같다. version 1~5 기록도 그대로 읽으며 그 header에 `conversion`이 있으면 구조 오류다.
  *     version 5까지만 아는 앱은 version 6 기록을 `unsupported-version`으로 보고 손대지 않는다(변환본을 원본처럼 다루지 않게).
+ *     변환본은 기록과 같은 폴더에만 둔다(`isOwnConvertedSource`). 복구한 session은 그 폴더의 기록을 원자적으로 바꿔 이어 쓰고,
+ *     기록 없이 변환본만 남은 폴더는 찾을 때·정리할 때 지운다.
  *
  * 읽는 곳
  *   - main process(앱 시작·문서 열기·편집 엔진 종료 뒤 제안)는 첫 record(header)만 읽는다(`readRecoveryJournalHeader`).
@@ -52,6 +54,10 @@ import { crc32 } from '../core/parser/source_package'
 export const RECOVERY_JOURNAL_FORMAT = 'han-flow-recovery-journal'
 export const RECOVERY_JOURNAL_VERSION = 6
 export const RECOVERY_JOURNAL_FILE = 'journal.hfj'
+/** `.hwp` 변환 session이 기록 폴더에 함께 두는 변환본 이름. version 6 `conversion` header의 `sourcePath`는 이 파일이다. */
+export const RECOVERY_CONVERTED_FILE = 'converted.hwpx'
+/** 같은 폴더의 기록을 원자적으로 바꿀 때(변환 session 복구) 먼저 쓰는 임시 이름 */
+const RECOVERY_JOURNAL_REPLACEMENT_FILE = `${RECOVERY_JOURNAL_FILE}.new`
 export const RECOVERY_DIRECTORY_NAME = 'recovery'
 /** 빠르게 입력하는 동안 디스크에 내리는 최소 간격. 최악의 손실 구간은 이 간격 + fdatasync 시간이다. */
 export const RECOVERY_FLUSH_INTERVAL_MS = 500
@@ -147,6 +153,37 @@ export function recoveryJournalDirectory(root: string, sessionId: string): strin
 
 export function recoveryJournalPath(root: string, sessionId: string): string {
   return join(recoveryJournalDirectory(root, sessionId), RECOVERY_JOURNAL_FILE)
+}
+
+/** 변환 session 기록 폴더의 변환본 경로(`<root>/<sessionId>/converted.hwpx`). */
+export function recoveryConvertedPath(root: string, sessionId: string): string {
+  return join(recoveryJournalDirectory(root, sessionId), RECOVERY_CONVERTED_FILE)
+}
+
+/**
+ * 변환 session 기록의 `sourcePath`가 바로 그 기록 폴더의 변환본인지. 기록은 앱 밖에서 바뀔 수 있으므로 다른 폴더·다른 파일을
+ * 가리키는 변환 기록은 복구하지 않는다(변환본은 기록과 같은 폴더에서만 쓴다).
+ */
+export function isOwnConvertedSource(root: string, sessionId: string, header: RecoveryJournalHeader): boolean {
+  if (!header.conversion) return false
+  let expected: string
+  try {
+    expected = recoveryConvertedPath(root, sessionId)
+  } catch {
+    return false
+  }
+  const actual = resolve(header.sourcePath)
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? actual.toLowerCase() === expected.toLowerCase()
+    : actual === expected
+}
+
+/**
+ * 사용자가 연 문서로서의 기록 경로: 변환 session이면 원본 `.hwp`, 아니면 `sourcePath`. 문서를 열 때 남은 기록을 찾거나
+ * 앱 시작 때 시작 문서의 기록을 가릴 때 쓴다(복구 폴더의 변환본은 사용자가 여는 문서가 아니다).
+ */
+export function recoveryDocumentPath(header: RecoveryJournalHeader): string {
+  return header.conversion?.originalPath ?? header.sourcePath
 }
 
 export function createRecoveryJournalHeader(
@@ -530,6 +567,28 @@ export async function verifyRecoverySource(
   }
 }
 
+/** 변환 session의 원본 `.hwp` 상태. local 경로가 아니면 파일 시스템에 손대지 않고 `unchecked`. */
+export type RecoveryOriginalState = RecoverySourceState | 'unchecked'
+
+/**
+ * 변환 session 원본 `.hwp`가 편집을 시작한 때와 같은지(크기·수정 시각만). 변환 session 기록은 변환본 bytes에 묶이므로 원본이
+ * 바뀌었거나 없어도 복구할 수 있다. 이 값은 안내 문구에만 쓴다. 원격 경로(UNC 등)는 lstat하지 않는다.
+ */
+export async function verifyConversionOriginal(
+  origin: RecoveryConversionOrigin,
+  platform: NodeJS.Platform = process.platform
+): Promise<RecoveryOriginalState> {
+  if (!isLocalRecoverySourcePath(origin.originalPath, platform)) return 'unchecked'
+  let stats: Awaited<ReturnType<typeof lstat>>
+  try {
+    stats = await lstat(origin.originalPath)
+  } catch {
+    return 'missing'
+  }
+  if (!stats.isFile()) return 'missing'
+  return stats.size === origin.originalSize && stats.mtimeMs === origin.originalMtimeMs ? 'match' : 'changed'
+}
+
 export interface RecoveryJournalCandidate {
   sessionId: string
   header: RecoveryJournalHeader
@@ -648,18 +707,50 @@ export interface RecoveryJournalScan {
   quarantined: string[]
   /** 다른 형식 version이라 손대지 않은 session id */
   unsupported: string[]
+  /** 기록 없이 변환본만 남아(편집을 기록하기 전에 끝난 변환 session) 지운 session id */
+  removed: string[]
+}
+
+/** 기록이 없는 변환 session 폴더에 남을 수 있는 이름: 변환본, 변환본을 쓰다 남은 임시 파일, 기록을 바꾸다 남은 임시 파일. */
+const CONVERTED_TEMPORARY_NAME_PATTERN =
+  /^\.converted\.hwpx\.han-flow-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/
+function isConvertedLeftoverName(name: string): boolean {
+  return (
+    name === RECOVERY_CONVERTED_FILE ||
+    name === RECOVERY_JOURNAL_REPLACEMENT_FILE ||
+    CONVERTED_TEMPORARY_NAME_PATTERN.test(name)
+  )
+}
+
+/**
+ * 기록 파일 없이 변환본(과 그 임시 파일)만 남은 session 폴더를 지운다. 되살릴 편집이 없으므로 보관 기한을 기다리지 않는다.
+ * 다른 이름·링크·폴더가 하나라도 있으면 손대지 않는다. 지웠으면 true.
+ */
+async function removeOrphanConvertedFolder(root: string, sessionId: string): Promise<boolean> {
+  const directory = recoveryJournalDirectory(root, sessionId)
+  const stats = await lstat(directory).catch(() => undefined)
+  if (!stats?.isDirectory()) return false
+  const entries = await readdir(directory)
+  if (!entries.length || !entries.every(isConvertedLeftoverName)) return false
+  for (const entry of entries) {
+    const entryStats = await lstat(join(directory, entry)).catch(() => undefined)
+    if (!entryStats?.isFile()) return false
+  }
+  await rm(directory, { recursive: true, force: true })
+  return true
 }
 
 /**
  * 복구 폴더의 남은 기록을 모은다(header만 읽는다). `exclude`의 session(지금 열려 있는 편집 session)은 건너뛴다.
  * header 손상·한도 초과·링크 기록은 실행하지 않고 격리한다. 다른 version 기록은 그대로 둔다(그 version 앱이 열 수 있다).
+ * 기록 없이 변환본만 남은 폴더(편집을 기록하기 전에 앱이 끝난 변환 session)는 되살릴 것이 없으므로 지운다(`removed`).
  */
 export async function scanRecoveryJournals(
   root: string,
   exclude: ReadonlySet<string> = new Set(),
   limits: RecoveryJournalLimits = RECOVERY_JOURNAL_LIMITS
 ): Promise<RecoveryJournalScan> {
-  const scan: RecoveryJournalScan = { candidates: [], quarantined: [], unsupported: [] }
+  const scan: RecoveryJournalScan = { candidates: [], quarantined: [], unsupported: [], removed: [] }
   let names: string[]
   try {
     names = await readdir(root)
@@ -671,6 +762,7 @@ export async function scanRecoveryJournals(
     try {
       const candidate = await readRecoveryJournalHeader(root, name, limits)
       if (candidate) scan.candidates.push(candidate)
+      else if (await removeOrphanConvertedFolder(root, name).catch(() => false)) scan.removed.push(name)
     } catch (reason) {
       if (reason instanceof RecoveryJournalError && reason.reason === 'unsupported-version') {
         scan.unsupported.push(name)
@@ -716,6 +808,11 @@ export async function pruneRecoveryJournals(
     if (!quarantine && (!isRecoverySessionId(name) || exclude.has(name))) continue
     const target = join(resolvedRoot, name)
     try {
+      // 기록 없이 변환본만 남은 폴더는 보관 기한과 상관없이 지운다.
+      if (!quarantine && (await removeOrphanConvertedFolder(resolvedRoot, name))) {
+        removed.push(name)
+        continue
+      }
       const stats = await lstat(target)
       let changedAt = stats.mtimeMs
       if (quarantine) {
@@ -740,6 +837,11 @@ export interface RecoveryJournalWriterOptions {
   limits?: RecoveryJournalLimits
   /** 쓰기 실패·한도 초과로 기록을 멈췄을 때 */
   onStopped?: (reason: Error) => void
+  /**
+   * 같은 폴더에 이미 있는 기록을 이어받는다(변환 session 복구: 변환본이 그 폴더에 있다). 기록 파일을 처음 만들 때 임시 이름에
+   * 다 쓰고 fdatasync한 뒤 rename으로 바꾼다. 그 사이에 멈춰도 옛 기록이나 새 기록 하나는 온전히 남는다.
+   */
+  replaceExisting?: boolean
 }
 
 /**
@@ -888,12 +990,31 @@ export class RecoveryJournalWriter {
     if (!this.file) {
       // recursive mkdir은 새로 만드는 상위 복구 폴더에도 같은 mode를 준다.
       await mkdir(this.directory, { recursive: true, mode: 0o700 })
+      if (this.options.replaceExisting) {
+        await this.replaceFile(Buffer.concat(buffers))
+        return
+      }
       this.file = await open(this.filePath, 'w', 0o600)
       created = true
     }
     await this.file.write(Buffer.concat(buffers))
     await this.file.datasync()
     if (created) await syncDirectory(this.directory)
+  }
+
+  /** 새 기록 전체를 임시 이름에 쓰고 내린 뒤 기록 파일과 바꾼다. 이어지는 record는 바꾼 파일 끝에 덧붙인다. */
+  private async replaceFile(bytes: Buffer): Promise<void> {
+    const temporaryPath = join(this.directory, RECOVERY_JOURNAL_REPLACEMENT_FILE)
+    const temporary = await open(temporaryPath, 'w', 0o600)
+    try {
+      await temporary.write(bytes)
+      await temporary.datasync()
+    } finally {
+      await temporary.close().catch(() => undefined)
+    }
+    await rename(temporaryPath, this.filePath)
+    await syncDirectory(this.directory)
+    this.file = await open(this.filePath, 'a', 0o600)
   }
 
   private async closeFile(): Promise<void> {
