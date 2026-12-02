@@ -148,3 +148,6 @@ node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> tests/fixtures/public/synt
 - **Q3 (sidecar)**: 12종 모두 `rhwp-hwp5-origin`(작은 표시 entry)만 있다. 편집 뒤 낡을 배치 data는 이 표본에 없다.
 - **새로 드러난 막힘**: 기본 판정에서 막히는 6종은 모두 `HANFLOW_DIAGNOSTICS`다. 진단은 전부 글상자·도형·수식 placeholder 안내다.
   지금 기준(진단 0)이면 실제 문서 절반이 편집에 못 들어간다. placeholder 진단을 막힘에서 빼고 note로 둘지 정해야 한다.
+
+**결정(2026-12-02, 소유자)**: 개체 자리 표시 진단(`HWPX_OBJECT_PLACEHOLDER_*`)은 변환 손실이 아니라 Han-Flow 화면 한계라 막지 않고 알린다
+(`HANFLOW_PLACEHOLDERS`). 그 밖의 진단·쪽 수 변화·빠진 글자는 계속 막는다. 이 기준으로 실제 문서 12종 모두 `ok`.

@@ -176,7 +176,7 @@ export async function measureConversion(rhwp, version, path, id, outDirectory, {
       await writeFile(hwpxPath, first.bytes)
       try {
         const metrics = await hanflowOpen(hwpxPath)
-        measurement.hanflow = { ok: true, diagnostics: metrics.diagnostics, characters: metrics.nonWhitespaceCharacters }
+        measurement.hanflow = { ok: true, diagnostics: metrics.diagnostics, placeholderDiagnostics: Object.entries(metrics.diagnosticCodes ?? {}).filter(([code]) => code.startsWith('HWPX_OBJECT_PLACEHOLDER_')).reduce((sum, [, count]) => sum + count, 0), characters: metrics.nonWhitespaceCharacters }
         result.hanflowEstimatedPages = metrics.estimatedPages
         result.hanflowDiagnosticCodes = metrics.diagnosticCodes
       } catch (error) {

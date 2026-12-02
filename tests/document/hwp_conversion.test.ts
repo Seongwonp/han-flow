@@ -213,6 +213,13 @@ describe('변환 판정', () => {
     expect(result).toEqual({ verdict: 'blocked', blockers: ['HANFLOW_DIAGNOSTICS'], notes: [] })
   })
 
+  test('HANFLOW_PLACEHOLDERS: 개체 자리 표시 진단만 있으면 막지 않고 알린다', () => {
+    const only = evaluateHwpConversion(measurement({ hanflow: { ok: true, diagnostics: 3, placeholderDiagnostics: 3, characters: 5 } }))
+    expect(only).toEqual({ verdict: 'ok', blockers: [], notes: ['HANFLOW_PLACEHOLDERS'] })
+    const mixed = evaluateHwpConversion(measurement({ hanflow: { ok: true, diagnostics: 3, placeholderDiagnostics: 2, characters: 5 } }))
+    expect(mixed).toEqual({ verdict: 'blocked', blockers: ['HANFLOW_DIAGNOSTICS'], notes: ['HANFLOW_PLACEHOLDERS'] })
+  })
+
   test('CHARACTER_COUNT_DIFFERS: Han-Flow와 rhwp 글자 수 차이는 note', () => {
     const result = evaluateHwpConversion(measurement({ hanflow: { ok: true, diagnostics: 0, characters: 7 } }))
     expect(result).toEqual({ verdict: 'ok', blockers: [], notes: ['CHARACTER_COUNT_DIFFERS'] })

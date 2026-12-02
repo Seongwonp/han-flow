@@ -38,7 +38,9 @@ export const HWP_CONVERSION_NOTE_CODES = [
   /** rhwp 보기 쪽 수와 Han-Flow 편집 조판 쪽 수가 다르다. */
   'VIEW_EDIT_PAGE_COUNT_DIFFERS',
   /** rhwp 손실 보고서가 없거나 모르는 형식·code다. */
-  'CONTENT_LOSS_UNREADABLE'
+  'CONTENT_LOSS_UNREADABLE',
+  /** Han-Flow가 그리지 못해 자리 표시로 보여 주는 개체(글상자·도형·수식 등)가 있다. 원본 내용은 저장 때 그대로 둔다. */
+  'HANFLOW_PLACEHOLDERS'
 ] as const
 
 export type HwpConversionBlockerCode = typeof HWP_CONVERSION_BLOCKER_CODES[number]
@@ -104,6 +106,8 @@ export interface HwpContentLossSummary {
 export interface HanflowOpenResult {
   ok: boolean
   diagnostics: number
+  /** `diagnostics` 가운데 개체 자리 표시 진단(`HWPX_OBJECT_PLACEHOLDER_*`) 수. 변환 손실이 아니라 화면 한계라 막지 않고 알린다. */
+  placeholderDiagnostics?: number
   /** Han-Flow가 센 공백 아닌 글자 수. */
   characters: number
   /** Han-Flow 편집 조판 쪽 수(조판을 잰 뒤에만). */
@@ -285,7 +289,9 @@ export function evaluateHwpConversion(
   if (hanflow === null || !hanflow.ok) {
     blockers.add('HANFLOW_OPEN_FAILED')
   } else {
-    if (hanflow.diagnostics > thresholds.maxHanflowDiagnostics) blockers.add('HANFLOW_DIAGNOSTICS')
+    const placeholders = Math.min(hanflow.placeholderDiagnostics ?? 0, hanflow.diagnostics)
+    if (hanflow.diagnostics - placeholders > thresholds.maxHanflowDiagnostics) blockers.add('HANFLOW_DIAGNOSTICS')
+    if (placeholders > 0) notes.add('HANFLOW_PLACEHOLDERS')
     const difference = characterCountDifference(measurement)
     if (difference !== null && Math.abs(difference) > thresholds.maxCharacterCountDifference) notes.add('CHARACTER_COUNT_DIFFERS')
     if (hanflow.layoutPages !== undefined && hanflow.layoutPages !== measurement.pagesBefore) notes.add('VIEW_EDIT_PAGE_COUNT_DIFFERS')

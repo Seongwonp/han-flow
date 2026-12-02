@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환 점검: 자리 표시 진단은 알림
+
+- 개체 자리 표시 진단만 있으면 막지 않고 `HANFLOW_PLACEHOLDERS`로 알림(소유자 결정). 실제 문서 12종 판정 6/12 → 12/12 통과
+
 ### .hwp 변환 다시 재기(1단계 W0)
 
 - spike가 `exportHwpxWithReport`·손실 보고서·결정성·rhwp sidecar·쪽별 글자 수·W1 판정을 기록. 실제 문서 12종 결과와 공개 문서 2→3쪽의 Chromium 재현을 `docs/hwp_to_hwpx_spike.md`에 적음
