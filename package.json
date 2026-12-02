@@ -146,6 +146,7 @@
     "corpus:side-by-side": "node scripts/corpus/rhwp_side_by_side.mjs",
     "corpus:hancom": "node scripts/corpus/hancom_roundtrip.mjs",
     "corpus:visual": "node scripts/corpus/hancom_visual_check.mjs",
+    "corpus:render-diff": "node scripts/corpus/hanflow_render_diff.mjs",
     "corpus:editing-coverage": "node scripts/corpus/editing_coverage.mjs",
     "verify:hwp-matrix": "node scripts/verify_hwp_matrix.mjs",
     "verify:pdf": "node scripts/verify_pdf.mjs",

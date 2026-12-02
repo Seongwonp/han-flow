@@ -19,7 +19,9 @@ import { installTextMeasure, loadRhwp, measureFile } from './hwp_to_hwpx_spike.m
 
 export const REAL_CORPUS_ROOT = resolve(repositoryRoot, 'tests/fixtures/private/real')
 const MANIFEST_PATH = join(REAL_CORPUS_ROOT, 'manifest.json')
-export const KINDS = ['공문', '양식', '시험지', '보고서', '표중심', '긴문서', '기타', '미분류']
+export const KINDS = ['공문', '양식', '시험지', '보고서', '표중심', '긴문서', '기타', '미분류', 'rhwp샘플']
+// 기능 시험용 공개 샘플(rhwp 저장소 samples). 실제 문서와 분포가 달라 합계(`total`)에서 빼고 종류 줄로만 보인다.
+export const SAMPLE_KINDS = new Set(['rhwp샘플'])
 const SUMMED = [
   'textRuns', 'textEditable', 'charStyleEditable', 'paragraphs', 'paraStyleEditable', 'paragraphStructureEditable',
   'paragraphStructureMismatch', 'noteInsertMismatch', 'tables', 'tableStructureEditable', 'tableCells', 'tableCellsEditable',
@@ -140,19 +142,25 @@ export async function measureRealCorpus({ rhwpCore } = {}) {
   for (const document of manifest.documents) documents.push(await measureDocument(rhwp, document, workDirectory))
   const total = {}
   const byKind = {}
+  const byFormat = {}
   const reasons = {}
   for (const result of documents) {
-    addInto(total, result.metrics)
+    if (!result.kinds.some((kind) => SAMPLE_KINDS.has(kind))) addInto(total, result.metrics)
     addReasons(reasons, result.reasons)
     for (const kind of result.kinds) addInto(byKind[kind] ??= {}, result.metrics)
+    // .hwpx 원본은 변환 없이 바로 편집하는 경로라 종류와 따로 묶는다(샘플은 `rhwp샘플 hwpx`처럼 따로).
+    const formatKey = `${result.kinds.some((kind) => SAMPLE_KINDS.has(kind)) ? 'rhwp샘플 ' : ''}${result.format}`
+    addInto(byFormat[formatKey] ??= {}, result.metrics)
   }
   return {
     schemaVersion: 1,
     measuredAt: new Date().toISOString(),
     rhwpVersion: version,
     documentCount: documents.length,
+    realDocumentCount: documents.filter((result) => !result.kinds.some((kind) => SAMPLE_KINDS.has(kind))).length,
     total: withRatios(total),
     byKind: Object.fromEntries(Object.entries(byKind).map(([kind, totals]) => [kind, withRatios(totals)])),
+    byFormat: Object.fromEntries(Object.entries(byFormat).map(([format, totals]) => [format, withRatios(totals)])),
     topReasons: Object.entries(reasons).sort((left, right) => right[1] - left[1]).slice(0, 20),
     documents: documents.map(({ reasons: _reasons, ...rest }) => ({ ...rest, metrics: withRatios(rest.metrics) }))
   }
@@ -170,8 +178,9 @@ function formatSummary(report) {
     `표구조 ${totals.tableStructureEditable}/${totals.tables}`,
     `불일치 ${totals.paragraphStructureMismatch + totals.noteInsertMismatch}`
   ].join(' · ')
-  const lines = [`실제 문서 ${report.documentCount}종 · rhwp ${report.rhwpVersion}`, line('합계', report.total)]
+  const lines = [`실제 문서 ${report.realDocumentCount ?? report.documentCount}종(전체 ${report.documentCount}종) · rhwp ${report.rhwpVersion}`, line('합계(샘플 제외)', report.total)]
   for (const [kind, totals] of Object.entries(report.byKind)) lines.push(line(kind, totals))
+  for (const [format, totals] of Object.entries(report.byFormat ?? {})) lines.push(line(`형식 ${format}`, totals))
   const failed = report.documents.filter((document) => document.error)
   if (failed.length) lines.push(`실패 ${failed.length}: ${failed.map((document) => `${document.id} ${document.error}`).join(' / ')}`)
   lines.push('상위 거부 사유:')

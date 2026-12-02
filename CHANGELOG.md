@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 측정: 나란히 비교 대상 확대·표 셀·찾아 바꾸기, Han-Flow 렌더 비교, rhwp 샘플 종류
+
+- `corpus:side-by-side` 대상 선택 확대(여러 run·표 칸), S6 표 셀 글자 넣기·S7 찾아 바꾸기, 해당 없음 따로 집계. `corpus:render-diff`(Han-Flow PDF ↔ 한/글 PDF 쪽별 차이). `corpus:real` 종류 `rhwp샘플`(합계에서 빼고 따로)과 형식별 줄
+
 ### 수식: 붙여 쓴 부호, NOT, 백슬래시 토큰, 글꼴 지속
 
 - `+-`·`-+`·`<-`, `NOT`(다음 요소 하나 부정, `NOT =`→≠), 붙여 쓴 Unicode 연산 기호·그리스 이름 분리, 백슬래시 한 글자 토큰·정체 전환, `rm`·`it` 지속과 `bold` 한 요소, 짝 없는 `}` 무시(rhwp 0.9.1 규칙, MathML 그대로)
