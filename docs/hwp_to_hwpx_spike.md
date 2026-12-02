@@ -97,3 +97,54 @@ node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> [--core <@rhwp/core 폴더
 - Han-Flow로 변환본을 **편집·저장한 뒤** 한/글에서 다시 여는 왕복은 재지 않았다.
 - 표본은 개인 문서 7종뿐이다. `next_steps.md`의 실제 문서 30종 corpus가 모이면 다시 잰다.
 - `@rhwp/core`는 같은 날 0.9.1로 올렸다(CHANGELOG "rhwp 0.9.1"). 공개 합성 문서 변환 실패(rhwp `createEmpty` 문서의 ID 표)는 남아 있다.
+
+## 다시 잰 결과 (2026-12-02, rhwp 0.9.1, 1단계 W0)
+
+1단계 변환 점검 기준을 정하려고 다시 쟀다. spike는 이제 `exportHwpxWithReport()`로 변환하고 `contentLoss()`·`version()`을 남긴다.
+같은 인스턴스·새 인스턴스에서 한 번씩 더 변환해 bytes를 비교하고, `META-INF/rhwp-*` entry 이름과 쪽별 글자 census를 기록한다.
+판정은 W1 `evaluateHwpConversion()`을 그대로 쓴다(기본값, 그리고 `pageCountChange: 'note'`).
+변환본은 `--keep-hwpx`를 줄 때만 남긴다.
+
+```
+node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> --manifest tests/fixtures/private/real/manifest.json --exclude-kind rhwp샘플
+node scripts/corpus/hwp_to_hwpx_spike.mjs --out <dir> tests/fixtures/public/synthetic-layout.hwp
+```
+
+- **대상**: 실제 문서 corpus의 `.hwp` 12종(R001–R012, `rhwp샘플` 제외)과 공개 `synthetic-layout.hwp`(표에서 D01).
+- **Chromium 확인**: Electron 44 창에서 `rhwp_probe.html`을 열고 canvas `measureText`로 실제 글꼴 너비를 썼다. 같은 spike 함수(`pageCensus`,
+  `exportWithReport`)로 원본·변환본 쪽 수와 쪽별 글자 수를 쟀다. 일회성 실행이라 스크립트는 저장소에 넣지 않았다.
+
+| id | 쪽 전→후 (Node) | 쪽 전→후 (Chromium) | rhwp 글자 | 누락·추가 | 손실 | 같은 bytes(같은·새 인스턴스) | rhwp sidecar | Han-Flow 진단 | Han-Flow−rhwp 글자 | Han-Flow 쪽 추정 | 변환 ms | 판정(기본) | 판정(쪽 변화 note) |
+| --- | --- | --- | ---: | --- | ---: | --- | --- | --- | ---: | ---: | ---: | --- | --- |
+| D01 | 2→3 | 2→3 | 254 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | −28 | 2 | 28 | blocked `PAGE_COUNT_CHANGED` | ok |
+| R001 | 8→8 | 8→8 | 27,611 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 2 (글상자 1, 도형 1) | −90 | 8 | 147 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R002 | 20→20 | 20→20 | 32,512 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 6 (글상자 3, 도형 3) | −501 | 24 | 447 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R003 | 4→4 | 4→4 | 8,883 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 1 (글상자 1) | −183 | 4 | 20 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R004 | 4→4 | 4→4 | 4,911 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 2 (수식 1, 글상자 1) | −1,133 | 4 | 26 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R005 | 20→20 | 20→20 | 5,237 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 4 (글상자 2, 도형 2) | −2,020 | 20 | 14 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R006 | 2→2 | 2→2 | 3,149 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | −80 | 2 | 4 | ok | ok |
+| R007 | 1→1 | 1→1 | 541 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | 0 | 1 | 1 | ok | ok |
+| R008 | 5→5 | 5→5 | 1,451 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 2 (글상자 1, 도형 1) | −17 | 5 | 2 | blocked `HANFLOW_DIAGNOSTICS` | blocked |
+| R009 | 4→4 | 4→4 | 1,889 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | −16 | 1 | 10 | ok | ok |
+| R010 | 2→2 | 2→2 | 1,715 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | −46 | 2 | 10 | ok | ok |
+| R011 | 2→2 | 2→2 | 189 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | 0 | 3 | 2 | ok | ok |
+| R012 | 3→3 | 3→3 | 1,213 | 0·0 | 0 | 예·예 | `rhwp-hwp5-origin` | 0 | −9 | 3 | 5 | ok | ok |
+
+- 진단 code: 글상자 `HWPX_OBJECT_PLACEHOLDER_TEXT_BOX`, 도형 `HWPX_OBJECT_PLACEHOLDER_SHAPE`, 수식 `HWPX_OBJECT_PLACEHOLDER_EQUATION`.
+- R001–R012 모두 쪽별 글자 수가 전후 같다(누락 쪽 0, 쪽 이동 0). Node 근사 너비와 Chromium 실제 너비의 쪽별 글자 수도 문서마다 같았다.
+- `contentLoss()`는 13종 모두 `count: 0`, `schemaVersion: 1`, 읽을 수 있음. sidecar는 `META-INF/rhwp-hwp5-origin` 하나뿐이고
+  표 격자·글자 칠 같은 `rhwp-*.json|bin`은 없었다(R3 영향은 이 표본에선 origin 표시 하나).
+- 결정성: 13종 모두 같은 인스턴스 두 번, 새 인스턴스 한 번의 SHA-256이 같다.
+- Han-Flow−rhwp 글자 수 차이 때문에 12종 중 10종에 `CHARACTER_COUNT_DIFFERS` note가 붙는다. 시험지류(R004 −1,133, R005 −2,020)가
+  크다. 글상자·도형·수식이 placeholder로 남아 그 안의 글자를 decoder가 세지 않는 것과 맞물린다. 아직 나눠 보지 않았다.
+- Han-Flow 쪽 추정은 R002(20→24), R009(4→1), R011(2→3)에서 rhwp와 다르다. 판정에는 넣지 않았다(`layoutPages` 미전달).
+
+### 판단에 쓸 숫자
+
+- **Q1 (쪽 수 변화)**: 실제 문서 12종에서 쪽 수 변화는 0건이다. 공개 합성 문서의 2→3(빈 첫 쪽 추가, 쪽별 `[102,152]`→`[0,102,152]`)은
+  Chromium 실제 글꼴 너비에서도 똑같이 나온다. 너비 근사 탓이 아니라 이 문서의 변환 문제다. 기본 판정(막기)을 유지해도 실제 문서는 막히지 않는다.
+  공개 fixture는 막히므로 W5·W7에는 한/글로 저장한 공개 `.hwp`가 필요하다(또는 `pageCountChange: 'note'`).
+- **Q2 (쪽별 vs 문서 전체 누락)**: 12종 모두 쪽별·전체 누락이 0이라 두 방식의 판정이 같다. 표본으로는 차이를 가르지 못한다.
+- **Q3 (sidecar)**: 12종 모두 `rhwp-hwp5-origin`(작은 표시 entry)만 있다. 편집 뒤 낡을 배치 data는 이 표본에 없다.
+- **새로 드러난 막힘**: 기본 판정에서 막히는 6종은 모두 `HANFLOW_DIAGNOSTICS`다. 진단은 전부 글상자·도형·수식 placeholder 안내다.
+  지금 기준(진단 0)이면 실제 문서 절반이 편집에 못 들어간다. placeholder 진단을 막힘에서 빼고 note로 둘지 정해야 한다.

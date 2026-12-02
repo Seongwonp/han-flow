@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### .hwp 변환 다시 재기(1단계 W0)
+
+- spike가 `exportHwpxWithReport`·손실 보고서·결정성·rhwp sidecar·쪽별 글자 수·W1 판정을 기록. 실제 문서 12종 결과와 공개 문서 2→3쪽의 Chromium 재현을 `docs/hwp_to_hwpx_spike.md`에 적음
+
 ### .hwp 변환 점검 판정(1단계 W1)
 
 - `hwp_conversion.ts`: 변환 측정값(쪽 수 전후, 쪽별 글자 수 빠짐·늘어남, rhwp `contentLoss`, Han-Flow 열기 결과)으로 막을 것(`PAGE_COUNT_CHANGED`·`CHARACTERS_MISSING`·`BINARY_CONTENT_EMPTIED` 등)과 알릴 것을 판정. 쪽 수 변화는 옵션으로 알림으로 낮출 수 있음. `corpus:real measure`에 `--format`·`--max-kb`
