@@ -132,14 +132,22 @@ async function measureDocument(rhwp, document, workDirectory) {
   }
 }
 
-export async function measureRealCorpus({ rhwpCore } = {}) {
+export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [] } = {}) {
   const manifest = await readManifest()
+  // 종류로 고른다(예: 실제 문서만 `--exclude-kind rhwp샘플`). 샘플은 수가 많아 따로 재는 것이 빠르다.
+  manifest.documents = manifest.documents.filter((document) =>
+    (!kinds.length || document.kinds.some((kind) => kinds.includes(kind))) && !document.kinds.some((kind) => excludeKinds.includes(kind)))
   installTextMeasure()
   const { rhwp, version } = await loadRhwp(rhwpCore)
   const workDirectory = join(tmpdir(), `han-flow-real-corpus-${process.pid}`)
   await mkdir(workDirectory, { recursive: true })
   const documents = []
-  for (const document of manifest.documents) documents.push(await measureDocument(rhwp, document, workDirectory))
+  for (const [index, document] of manifest.documents.entries()) {
+    const started = performance.now()
+    documents.push(await measureDocument(rhwp, document, workDirectory))
+    // 진행 표시(익명 id·시간만). 오래 걸리는 문서를 찾을 수 있게 stderr로 남긴다.
+    process.stderr.write(`${index + 1}/${manifest.documents.length} ${document.id} ${Math.round(performance.now() - started)}ms${documents.at(-1).error ? ' 오류' : ''}\n`)
+  }
   const total = {}
   const byKind = {}
   const byFormat = {}
@@ -215,7 +223,8 @@ async function main() {
   if (command === 'measure') {
     const outIndex = rest.indexOf('--out')
     const coreIndex = rest.indexOf('--core')
-    const report = await measureRealCorpus({ rhwpCore: coreIndex >= 0 ? rest[coreIndex + 1] : undefined })
+    const valuesOf = (flag) => rest.flatMap((value, index) => rest[index - 1] === flag ? [value] : [])
+    const report = await measureRealCorpus({ rhwpCore: coreIndex >= 0 ? rest[coreIndex + 1] : undefined, kinds: valuesOf('--kind'), excludeKinds: valuesOf('--exclude-kind') })
     const out = outIndex >= 0
       ? resolve(rest[outIndex + 1])
       : join(REAL_CORPUS_ROOT, 'reports', `${report.measuredAt.slice(0, 10)}.json`)
@@ -225,7 +234,7 @@ async function main() {
     console.log(`보고서: ${out}`)
     return
   }
-  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>]')
+  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>]')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()
