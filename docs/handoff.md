@@ -11,7 +11,7 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 ## 2. 작업 규칙 (지금까지 지켜 온 것)
 
 - **main에서 직접 작업**한다. branch·PR을 만들지 않는다. 끝나면 commit → push → CI 확인.
-- commit 작성자는 저장소 소유자 계정(`Seongwon Park <swp4081@gmail.com>`). 저장소 `.git/config`에
+- commit 작성자는 저장소 소유자 계정(`SeongwonP <swp2013@naver.com>`). 저장소 `.git/config`에
   `user.name`/`user.email`이 설정돼 있는지 먼저 확인한다(`git config --local user.email`).
 - commit·문서·코드 어디에도 AI 도구 이름(Claude 등)이나 co-author 줄을 넣지 않는다.
 - commit 메시지는 한국어 한 줄(필요하면 본문에 `-` 목록). CHANGELOG.md에 commit마다 한 줄 추가.
