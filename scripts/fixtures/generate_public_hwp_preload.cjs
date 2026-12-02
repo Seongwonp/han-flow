@@ -34,7 +34,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     const wasm = await readFile(resolve(dirname(modulePath), 'rhwp_bg.wasm'))
     await rhwp.default(wasm)
 
+    // createEmpty는 테스트용 최소 구조라 글자 모양 크기·장평이 0이다. rhwp 0.9부터 0 크기를 그대로 그려
+    // 글자가 보이지 않으므로, 한/글 빈 문서 템플릿으로 다시 채워 실제 문서와 같은 기본 글자 모양을 쓴다.
     documentModel = rhwp.HwpDocument.createEmpty()
+    documentModel.createBlankDocument()
     expectOk('머리말 생성', documentModel.createHeaderFooter(0, true, 0))
     expectOk(
       '머리말 텍스트',

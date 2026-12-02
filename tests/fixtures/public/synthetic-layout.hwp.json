@@ -6,8 +6,8 @@
   "license": "Apache-2.0",
   "containsPersonalData": false,
   "hwpVersion": "5.0.3.2",
-  "sha256": "7e40649ecf6d26f4ab6b698018b06ae6c599400d49856e999352c7481aacb458",
-  "sizeBytes": 7168,
+  "sha256": "0efeae55d4e0929ab39d11116770ea53a0cd5e8bea6d1a383c80199050dc52ba",
+  "sizeBytes": 14848,
   "expected": {
     "sections": 1,
     "pages": 2,

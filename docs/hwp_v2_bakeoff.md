@@ -263,11 +263,12 @@ npm run probe:hwp -- /path/to/document.hwp --pdf /path/to/reference.pdf
 
 ## 공개 HWP 회귀 fixture
 
-`tests/fixtures/public/synthetic-layout.hwp`는 외부 문서나 blank template을 복사하지 않고
-`HwpDocument.createEmpty()`에서 생성하고 FileHeader를 5.0.3.2로 기록한 7,168 byte의 고정
-HWP다. 자체 문자열, 플랫폼 독립 고정 PNG, 3×3 표와 두 쪽 반복 머리말, 함초롬바탕 숫자·문장 부호
-줄을 포함하며 전체 SHA-256
-`7e40649ecf6d26f4ab6b698018b06ae6c599400d49856e999352c7481aacb458`을 manifest에 기록한다.
+`tests/fixtures/public/synthetic-layout.hwp`는 외부 문서를 복사하지 않고 rhwp에 들어 있는 한/글 빈 문서
+템플릿(`createBlankDocument`)에서 생성하고 FileHeader를 5.0.3.2로 기록한 14,848 byte의 고정 HWP다. 처음에는
+`HwpDocument.createEmpty()`로 만들었으나 그 문서는 글자 크기·장평이 0이라 rhwp 0.9부터 글자가 보이지 않아
+(2026-12-02) 템플릿 기반으로 다시 만들었다. 자체 문자열, 플랫폼 독립 고정 PNG, 3×3 표와 두 쪽 반복 머리말,
+함초롬바탕 숫자·문장 부호 줄을 포함하며 전체 SHA-256
+`0efeae55d4e0929ab39d11116770ea53a0cd5e8bea6d1a383c80199050dc52ba`을 manifest에 기록한다.
 `verify:hwp-matrix`의 재생성 결과와 byte 단위로 같고 export 자기 재로드 전후 모두 2쪽이다.
 
 `npm run verify:hwp-matrix`의 독립 관찰 결과는 다음과 같다.

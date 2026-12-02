@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### CI 복구: 공개 HWP fixture 다시 생성
+
+- `synthetic-layout.hwp`가 `createEmpty`(글자 크기·장평 0)로 만든 문서라 rhwp 0.9.1에서 글자가 0 크기로 그려져 HWP PDF가 비던 문제(12-01부터 Linux·Windows CI 실패)를 rhwp 한/글 빈 문서 템플릿으로 다시 생성해 고침
+
 ### 한/글 PDF 시각 비교 도구
 
 - `pdf_visual_diff.mjs`(PDF 두 개를 `pdftoppm` 회색조 raster로 쪽별 픽셀 차이 비율), `hancom_visual_check.mjs`(`corpus:visual`: 나란히 비교 결과의 시작 파일·저장본을 한/글로 PDF 저장해 원본 대비·엔진 사이 차이). 전체 실행은 데스크탑에서
