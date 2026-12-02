@@ -54,8 +54,31 @@ export function suggestedPdfExportPath(
   return directory ? pathApi.join(directory, fileName) : fileName
 }
 
-/** 창 제목. 문서가 열려 있으면 `<파일 이름> - Han-Flow`, 아니면 `Han-Flow`. */
-export function windowTitle(sourcePath: string | undefined, pathApi: PathApi = nodePath): string {
+/**
+ * 창 제목. 문서가 열려 있으면 `<파일 이름> - Han-Flow`, 아니면 `Han-Flow`. `.hwp`를 변환해 편집하는 동안은
+ * 원본 이름 뒤에 `(변환본)`을 붙인다(`<이름>.hwp (변환본) - Han-Flow`).
+ */
+export function windowTitle(
+  sourcePath: string | undefined,
+  pathApi: PathApi = nodePath,
+  options: { converted?: boolean } = {}
+): string {
   const name = sourcePath ? pathApi.basename(sourcePath) : ''
-  return name ? `${name} - ${APP_TITLE}` : APP_TITLE
+  if (!name) return APP_TITLE
+  return options.converted ? `${name} (변환본) - ${APP_TITLE}` : `${name} - ${APP_TITLE}`
+}
+
+/**
+ * HWPX Save As 대화상자의 기본 경로. 권하는 경로의 폴더가 없으면(변환 session의 원본 `.hwp` 폴더가 옮겨진 뒤 복구한 경우 등)
+ * 마지막으로 쓴 대화상자 폴더에 같은 이름을 둔다. 그 폴더도 모르면 이름만 돌려준다.
+ */
+export function saveAsDefaultPath(
+  suggestedPath: string,
+  directoryExists: (directory: string) => boolean,
+  lastDialogDirectory: string | undefined,
+  pathApi: PathApi = nodePath
+): string {
+  if (directoryExists(pathApi.dirname(suggestedPath))) return suggestedPath
+  const name = pathApi.basename(suggestedPath)
+  return lastDialogDirectory ? pathApi.join(lastDialogDirectory, name) : name
 }

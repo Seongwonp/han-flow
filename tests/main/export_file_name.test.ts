@@ -4,6 +4,7 @@ import {
   FALLBACK_PDF_FILE_NAME,
   pdfFileName,
   sanitizeFileStem,
+  saveAsDefaultPath,
   suggestedPdfExportPath,
   windowTitle
 } from '../../src/main/export_file_name'
@@ -58,6 +59,18 @@ describe('PDF 내보내기 기본 이름', () => {
     expect(windowTitle('/문서함/보고서 작성 서식.hwpx', posix)).toBe('보고서 작성 서식.hwpx - Han-Flow')
     expect(windowTitle('C:\\문서\\예산.hwp', win32)).toBe('예산.hwp - Han-Flow')
     expect(windowTitle(undefined)).toBe('Han-Flow')
+  })
+
+  test('.hwp를 변환해 편집하는 동안 창 제목은 원본 이름 뒤에 (변환본)을 붙인다', () => {
+    expect(windowTitle('C:\\문서\\예산.hwp', win32, { converted: true })).toBe('예산.hwp (변환본) - Han-Flow')
+    expect(windowTitle(undefined, posix, { converted: true })).toBe('Han-Flow')
+  })
+
+  test('Save As 기본 폴더가 없으면 마지막 대화상자 폴더에 같은 이름을 둔다(R8)', () => {
+    const exists = (directory: string) => directory === '/문서함'
+    expect(saveAsDefaultPath('/문서함/예산.hwpx', exists, '/다른곳', posix)).toBe('/문서함/예산.hwpx')
+    expect(saveAsDefaultPath('/옮겨진폴더/예산.hwpx', exists, '/다른곳', posix)).toBe('/다른곳/예산.hwpx')
+    expect(saveAsDefaultPath('/옮겨진폴더/예산.hwpx', exists, undefined, posix)).toBe('예산.hwpx')
   })
 
   test('renderer PDF 제목은 구분자와 무관하게 확장자 없는 문서 이름이다', () => {

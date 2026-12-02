@@ -174,7 +174,7 @@ describe('검사를 거치는 IPC 등록기', () => {
   })
 
   // .hwp 변환 편집 두 channel도 다른 편집 channel과 같이 검사를 거친다(원본 bytes를 주고 복구 폴더에 파일을 쓴다).
-  test.each(['editing:prepareHwpConversion', 'editing:startConverted'])(
+  test.each(['editing:prepareHwpConversion', 'editing:startConverted', 'editing:confirmHwpConversion'])(
     '%s는 검사를 거치는 등록기로만 등록하고, 신뢰하지 않는 창·하위 frame 요청은 handler에 닿지 않는다',
     async (channel) => {
       const source = readFileSync(join(__dirname, '../../src/main/index.ts'), 'utf8')

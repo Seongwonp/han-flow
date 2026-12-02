@@ -85,6 +85,8 @@ import { ViewerToolbar } from './ViewerToolbar'
 import { EquationView } from './EquationView'
 import { CroppedPicture, drawableShape, pictureBorderCss, pictureFilterCss, ShapeView } from './ShapeView'
 import { APP_TITLE, documentFileName, documentTitle } from './document_title'
+import { convertedDocumentLabel, hwpConversionRecoveryStatus, runHwpConversionEditing } from './hwp_conversion_flow'
+import type { RhwpConversionAdapter } from './rhwp_conversion_adapter'
 import { HistoryDirection, resolveShortcut, rendererPlatform } from './keyboard_shortcuts'
 
 const api = () => (window as any).api
@@ -95,6 +97,21 @@ let rhwpAdapter: Promise<RhwpAdapter> | null = null
 const loadRhwpAdapter = (): Promise<RhwpAdapter> => {
   rhwpAdapter ??= import('./rhwp_fixed_page_adapter')
   return rhwpAdapter
+}
+// rhwp WASM 같은 앱 자원. 포장한 앱(file:)은 main이 읽어 주고, 개발 서버는 fetch로 읽는다.
+const loadLocalRhwpAsset = async (assetUrl: string): Promise<Uint8Array> => {
+  if (assetUrl.startsWith('file:')) {
+    return new Uint8Array(await api().readRhwpWasm(assetUrl))
+  }
+  const response = await fetch(assetUrl)
+  if (!response.ok) throw new Error('HWP WASM을 불러오지 못했습니다.')
+  return new Uint8Array(await response.arrayBuffer())
+}
+// .hwp → HWPX 변환 worker(쪽 보기와 다른 Worker). 처음 [HWPX로 변환해 편집]을 누를 때 불러온다.
+let hwpConversionAdapter: Promise<RhwpConversionAdapter> | null = null
+const loadHwpConversionAdapter = (): Promise<RhwpConversionAdapter> => {
+  hwpConversionAdapter ??= import('./rhwp_conversion').then((module) => module.createAppRhwpConversionAdapter(loadLocalRhwpAsset))
+  return hwpConversionAdapter
 }
 
 const ms = (value: number): string => `${Math.round(value)}ms`
@@ -2044,6 +2061,12 @@ export default function App() {
   const loadSequence = useRef(0)
   const automaticPdfStarted = useRef(false)
   const editingTransient = useRef(new EditingImeTransientState())
+  // .hwp를 HWPX로 변환해 편집하는 중이면 원본 .hwp 경로(상단 이름·PDF 제목에 쓴다). 창 제목은 main이 `(변환본)`을 붙인다.
+  const [convertedFrom, setConvertedFrom] = useState<string | null>(null)
+  // 변환 중(안내·변환·점검)에는 [HWPX로 변환해 편집]을 다시 누르지 못하게 한다.
+  const [hwpConverting, setHwpConverting] = useState(false)
+  // 변환 안내를 확인한 문서 열기(load id). 같은 문서를 연 동안은 다시 묻지 않는다(Q6).
+  const hwpNoticeAcceptedLoadId = useRef<string | null>(null)
   const stageRef = useRef<HTMLElement>(null)
   // 편집 결과 patch를 적용할 기준 문서와 그 projection 번호. 편집 결과는 도착 순서대로 바로 앞 결과 위에 쌓이므로
   // React state가 다시 그려지기 전에도 최신 값을 알아야 한다. 문서를 바꾸는 곳은 모두 `showDocument`를 거친다.
@@ -2229,6 +2252,10 @@ export default function App() {
     void api().stopEditing()
     editingTransient.current.reset()
     resetEditing()
+    // 진행 중인 .hwp 변환은 버린다(결과는 load id로도 버린다).
+    if (hwpConversionAdapter) void hwpConversionAdapter.then((adapter) => adapter.cancel())
+    setConvertedFrom(null)
+    hwpNoticeAcceptedLoadId.current = null
     setOpenedPath(null)
     showDocument(null)
     setLayoutMeasurements(undefined)
@@ -2245,17 +2272,7 @@ export default function App() {
       if (imported.format === 'hwp') {
         const adapter = await loadRhwpAdapter()
         if (activeLoadId.current !== loadId) return
-        const result = await adapter.openRhwpFixedPageDocument(
-          new Uint8Array(imported.bytes),
-          async (assetUrl) => {
-            if (assetUrl.startsWith('file:')) {
-              return new Uint8Array(await api().readRhwpWasm(assetUrl))
-            }
-            const response = await fetch(assetUrl)
-            if (!response.ok) throw new Error('HWP WASM을 불러오지 못했습니다.')
-            return new Uint8Array(await response.arrayBuffer())
-          }
-        )
+        const result = await adapter.openRhwpFixedPageDocument(new Uint8Array(imported.bytes), loadLocalRhwpAsset)
         if (activeLoadId.current !== loadId) {
           adapter.closeRhwpFixedPageDocument()
           return
@@ -2298,8 +2315,10 @@ export default function App() {
   }
   useEffect(() => {
     // PDF 메타데이터 제목은 page title에서 온다. 창 제목은 main이 `<파일 이름> - Han-Flow`로 따로 정한다.
-    globalThis.document.title = openedPath ? documentTitle(openedPath) : APP_TITLE
-  }, [openedPath])
+    // 변환본 편집·복구 중에는 원본 .hwp 이름을 쓴다(복구로 연 변환본 경로는 복구 폴더 안이다).
+    const titlePath = convertedFrom ?? openedPath
+    globalThis.document.title = titlePath ? documentTitle(titlePath) : APP_TITLE
+  }, [openedPath, convertedFrom])
   useEffect(() => {
     if (!fixedFirstPageReady) {
       setFixedFollowingPagesEnabled(false)
@@ -3181,8 +3200,66 @@ export default function App() {
     applyEditingResult,
     recoverEditingFailure
   ])
+  // 보기 중인 .hwp: 안내 → 원본 다시 읽기 → 변환 worker → main 점검 → 변환본(HWPX) 편집 화면. 막히면 보기 상태로 남는다.
+  const startConvertedEditing = async (filePath: string) => {
+    const loadId = activeLoadId.current
+    setHwpConverting(true)
+    try {
+      const outcome = await runHwpConversionEditing({
+        filePath,
+        noticeAccepted: hwpNoticeAcceptedLoadId.current === loadId,
+        confirmNotice: async () => ((await api().confirmHwpConversion()) as { confirmed: boolean }).confirmed,
+        prepare: (request) => api().prepareHwpConversion(request),
+        convert: async (bytes) => (await loadHwpConversionAdapter()).convert(bytes),
+        startConverted: (request) => api().startConvertedEditing(request),
+        onStatus: (status) => { if (activeLoadId.current === loadId) setEditingStatus(status) },
+        isCurrent: () => activeLoadId.current === loadId
+      })
+      if (activeLoadId.current !== loadId) {
+        // 기다리는 동안 다른 문서를 열었다. main이 그 사이 연 변환 session은 닫는다(새 문서는 아직 편집 전이다).
+        if (outcome.kind === 'stale' && outcome.abandonedSession && !editingTransient.current.currentSession) void api().stopEditing()
+        return
+      }
+      if (outcome.noticeAccepted) hwpNoticeAcceptedLoadId.current = loadId
+      if (outcome.kind === 'stale') return
+      if (outcome.kind !== 'started') {
+        setEditingStatus(outcome.status)
+        return
+      }
+      const { result } = outcome
+      // 쪽 보기(rhwp SVG)를 닫고 변환본 HWPX 편집 화면으로 바꾼다. fixed-page 상태를 모두 비워야 편집 gate가 열린다.
+      if (rhwpAdapter) void rhwpAdapter.then((adapter) => adapter.closeRhwpFixedPageDocument())
+      setFixedDocument(null)
+      setFixedPrintPages(null)
+      setFixedFirstPageReady(false)
+      setFixedFollowingPagesEnabled(false)
+      setSearchOpen(false)
+      setSearchQuery('')
+      setSearchResults([])
+      setLayoutMeasurements(undefined)
+      showDocument(result.document, result.projectionId)
+      setSectionProgress({ loaded: result.document.sections.length, total: result.document.sections.length })
+      setConvertedFrom(filePath)
+      setEditingSelectionNotice(null)
+      setEditing({
+        sessionId: result.sessionId,
+        revision: result.revision,
+        savedRevision: result.savedRevision,
+        canUndo: result.canUndo,
+        canRedo: result.canRedo,
+        isDirty: result.isDirty
+      })
+      setEditingStatus(outcome.status)
+    } finally {
+      setHwpConverting(false)
+    }
+  }
   const startEditing = async () => {
-    if (!openedPath || fixedDocument || documentLoading || editing) return
+    if (!openedPath || documentLoading || editing || hwpConverting) return
+    if (fixedDocument) {
+      await startConvertedEditing(openedPath)
+      return
+    }
     setEditingStatus('편집 준비 중…')
     try {
       const result = await api().startEditing({ filePath: openedPath }) as EditingStartResult
@@ -3202,7 +3279,8 @@ export default function App() {
     }
   }
   // main이 [복구]를 고른 편집 기록. 원본을 열고(이미 열려 있으면 그대로) 배경 로딩이 끝나면 기록을 replay한다.
-  const [pendingRecovery, setPendingRecovery] = useState<{ filePath: string; journalId: string; opened: boolean } | null>(null)
+  // .hwp 변환 session이면 filePath는 복구 폴더의 변환본(HWPX)이고 originalPath가 원본 .hwp다.
+  const [pendingRecovery, setPendingRecovery] = useState<{ filePath: string; journalId: string; originalPath?: string; opened: boolean } | null>(null)
   // 복구 기록이 멈춘 편집 session. 그 session이 이어지는 동안 상태 막대에 계속 알린다.
   const [recoveryJournalStopped, setRecoveryJournalStopped] = useState<{ sessionId: string; message: string } | null>(null)
   useEffect(() => api().onRecoveryJournalStopped((notice: { sessionId: string; message: string }) => {
@@ -3213,7 +3291,7 @@ export default function App() {
   useEffect(() => api().onFlushEditingInput((requestId: string) => {
     void answerInputFlushRequest(editingTransient.current, () => api().editingInputFlushed(requestId))
   }), [])
-  useEffect(() => api().onRecoveryStart((request: { filePath: string; journalId: string }) => {
+  useEffect(() => api().onRecoveryStart((request: { filePath: string; journalId: string; originalPath?: string }) => {
     // 엔진이 끝난 session을 renderer가 아직 모를 수 있다. 편집 상태를 먼저 정리한다.
     if (editingTransient.current.currentSession) {
       void api().stopEditing()
@@ -3237,15 +3315,19 @@ export default function App() {
       return
     }
     if (documentLoading || editing || fixedDocument) return
-    const { journalId } = pendingRecovery
+    const { journalId, originalPath } = pendingRecovery
     setPendingRecovery(null)
+    // 변환 session 복구: 변환본(HWPX)을 열었지만 이름·PDF 제목은 원본 .hwp로 둔다(창 제목은 main이 정한다).
+    if (originalPath) setConvertedFrom(originalPath)
     void (async () => {
       setEditingStatus('편집 내용 복구 중…')
       try {
         const result = await api().recoverEditing({ journalId }) as EditingStartResult & {
           recoveredEdits: number
           recoveredTornTail?: boolean
+          conversion?: { originalPath: string; originalState: 'match' | 'changed' | 'missing' | 'unchecked' }
         }
+        if (result.conversion) setConvertedFrom(result.conversion.originalPath)
         showDocument(result.document, result.projectionId)
         setEditingSelectionNotice(null)
         setEditing({
@@ -3257,8 +3339,12 @@ export default function App() {
           isDirty: result.isDirty
         })
         // 마지막 순간 쓰다 끊긴 기록은 [복구] 뒤 편집 worker가 전체 기록을 해석해야 알 수 있어 여기서 알린다.
-        const tornNote = result.recoveredTornTail ? ' (마지막 순간의 기록 일부는 끝까지 저장되지 않아 제외)' : ''
-        setEditingStatus(`편집 내용 복구 · 편집 ${result.recoveredEdits}개${tornNote} · 확인한 뒤 다른 이름으로 저장하세요`)
+        // 변환 session은 원본 .hwp가 바뀌었거나 없으면 함께 알린다(복구는 변환본 기준이라 막지 않는다).
+        setEditingStatus(hwpConversionRecoveryStatus(
+          result.recoveredEdits,
+          Boolean(result.recoveredTornTail),
+          result.conversion?.originalState
+        ))
       } catch (reason) {
         setEditingStatus(editingErrorStatus('편집 복구', reason) ?? '편집 복구 취소')
       }
@@ -3503,7 +3589,7 @@ export default function App() {
       />
     })}</div>}
     <ViewerToolbar
-      fileName={fileName}
+      fileName={convertedFrom ? convertedDocumentLabel(convertedFrom) : fileName}
       shortcutPlatform={shortcutPlatform}
       editing={editing}
       editingPending={editingPending}
@@ -3513,7 +3599,7 @@ export default function App() {
       hasDocument={hasDocument}
       printing={printing}
       fixedDocument={Boolean(fixedDocument)}
-      canStartEditing={Boolean(document && !fixedDocument)}
+      canStartEditing={Boolean(document && !fixedDocument) || (Boolean(fixedDocument) && !hwpConverting)}
       zoom={zoom}
       searchOpen={searchOpen}
       searchQuery={searchQuery}

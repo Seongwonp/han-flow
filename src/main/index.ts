@@ -2,6 +2,7 @@ import { app, shell, BrowserWindow, ipcMain, dialog, Menu, session } from 'elect
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { randomUUID } from 'crypto'
+import { existsSync } from 'fs'
 import { readdir, readFile, writeFile } from 'fs/promises'
 import { DocumentImporter } from './document_importer'
 import { DocumentPathNotAllowedError, DocumentPathRegistry } from './document_path_registry'
@@ -42,7 +43,8 @@ import {
 } from './recovery_messages'
 import { isDevToolsShortcut } from './dev_tools_shortcut'
 import { findProjectedSurface } from './e2e_surface_follow'
-import { APP_TITLE, suggestedPdfExportPath, windowTitle } from './export_file_name'
+import { APP_TITLE, saveAsDefaultPath, suggestedPdfExportPath, windowTitle } from './export_file_name'
+import { hwpConversionNoticeDialog } from './hwp_conversion_messages'
 import { PDF_OBJECT_WARNING_CONTINUE, pdfObjectPlaceholderConfirmation } from './pdf_export_warning'
 import { writeFileAtomically } from '../core/editing/save_as'
 import { editingLossPolicyDetail } from './editing_loss_guidance'
@@ -148,11 +150,12 @@ const hwpConversions = new HwpConversionSessions({
   samePath
 })
 
-function setCurrentDocumentPath(senderId: number, filePath: string | undefined): void {
+/** `converted`: 창이 `.hwp` 변환본을 편집 중이다(`filePath`는 원본 .hwp). 창 제목에 `(변환본)`을 붙인다. */
+function setCurrentDocumentPath(senderId: number, filePath: string | undefined, converted = false): void {
   if (filePath) currentDocumentPaths.set(senderId, filePath)
   else currentDocumentPaths.delete(senderId)
   const window = windowsById.get(senderId)
-  if (window && !window.isDestroyed()) window.setTitle(windowTitle(filePath))
+  if (window && !window.isDestroyed()) window.setTitle(windowTitle(filePath, undefined, { converted: Boolean(filePath) && converted }))
 }
 
 function isEditingSelection(value: unknown): boolean {
@@ -243,7 +246,8 @@ async function saveEditingSessionWithDialog(
   if (!destinationPath) {
     const selection = await showSaveDialog(window, {
       title: 'HWPX 변경본을 다른 이름으로 저장',
-      defaultPath: editingSessions.suggestedSaveAsPath(senderId, sessionId),
+      // 변환 session은 원본 .hwp 폴더를 권한다. 원본 폴더가 옮겨졌거나 지워졌으면 마지막 대화상자 폴더로 둔다(R8).
+      defaultPath: saveAsDefaultPath(editingSessions.suggestedSaveAsPath(senderId, sessionId), existsSync, lastDialogDirectory),
       filters: [{ name: 'HWPX 문서', extensions: ['hwpx'] }],
       properties: ['createDirectory', 'showOverwriteConfirmation']
     })
@@ -2693,7 +2697,7 @@ app.whenReady().then(() => {
       if (pending && !samePath(pending.filePath, importRequest.filePath)) pendingRecoveries.delete(sender.id)
       // 변환 session을 복구하려고 연 변환본이면 창 제목·PDF 이름은 원본 .hwp 경로로 둔다(변환본은 복구 폴더 안이다).
       const recovering = pendingRecoveries.get(sender.id)
-      setCurrentDocumentPath(sender.id, recovering?.originalPath ?? importRequest.filePath)
+      setCurrentDocumentPath(sender.id, recovering?.originalPath ?? importRequest.filePath, Boolean(recovering?.originalPath))
       // 복구하려고 연 문서가 아니면, 같은 원본에 남은 편집 기록이 있는지 확인한다(.hwp는 변환해 편집한 기록).
       if (!pendingRecoveries.has(sender.id) && isDocumentPath(importRequest.filePath)) {
         void offerRecoveryForOpenedDocument(sender.id, importRequest.filePath)
@@ -2737,9 +2741,26 @@ app.whenReady().then(() => {
 
   // 2단계: renderer가 변환한 HWPX를 믿지 않는 입력으로 받아 Han-Flow로 다시 열고, 판정이 ok일 때만 편집 session을 연다.
   // 창 제목·PDF 이름은 원본 .hwp 경로를 그대로 쓴다(변환본 경로는 복구 폴더라 보이지 않는다).
-  ipc.handle('editing:startConverted', editingIpcHandler((event, request: unknown) =>
-    hwpConversions.startConverted(event.sender.id, request)
-  ))
+  ipc.handle('editing:startConverted', editingIpcHandler(async (event, request: unknown) => {
+    const senderId = event.sender.id
+    const result = await hwpConversions.startConverted(senderId, request)
+    // 변환본 편집을 시작했으면 창 제목을 `<원본>.hwp (변환본) - Han-Flow`로 바꾼다.
+    if (result.outcome === 'started') setCurrentDocumentPath(senderId, currentDocumentPaths.get(senderId), true)
+    return result
+  }))
+
+  // 보기 중인 .hwp를 편집하려 할 때 한 번 보여 주는 안내(확인을 겸한다). 문서를 열 때마다 한 번인지는 renderer가 센다.
+  // E2E는 `HAN_FLOW_E2E_HWP_CONVERSION_NOTICE=accept|cancel`로 대화상자 없이 답한다.
+  ipc.handle('editing:confirmHwpConversion', editingIpcHandler(async (event) => {
+    const testChoice = testValue('HAN_FLOW_E2E_HWP_CONVERSION_NOTICE')
+    if (testChoice === 'accept' || testChoice === 'cancel') return { confirmed: testChoice === 'accept' }
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const { response } = await showMessageBox(
+      window && !window.isDestroyed() ? window : null,
+      hwpConversionNoticeDialog(currentDocumentPaths.get(event.sender.id))
+    )
+    return { confirmed: response === 0 }
+  }))
 
   ipc.handle('editing:recover', editingIpcHandler(async (event, request: unknown) => {
     const journalId = request && typeof request === 'object' ? (request as { journalId?: unknown }).journalId : undefined

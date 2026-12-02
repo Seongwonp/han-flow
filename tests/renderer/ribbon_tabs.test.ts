@@ -194,6 +194,14 @@ describe('리본 탭 markup', () => {
     expect(panelFor(markup, '서식')).toContain('HWP 문서는 읽기 전용입니다.')
   })
 
+  test('.hwp 보기에서는 [HWPX로 변환해 편집]을 두고 원본은 그대로라고 알린다', () => {
+    const markup = render({ fixedDocument: true, canStartEditing: true })
+    expect(control(markup, 'HWPX로 변환해 편집 시작')).toContain('HWPX로 변환해 편집')
+    expect(control(markup, 'HWPX로 변환해 편집 시작')).not.toMatch(/\sdisabled=/u)
+    expect(markup).not.toContain('aria-label="HWPX 편집 시작"')
+    expect(panelFor(markup, '서식')).toContain('HWPX로 변환해 편집하면 사용할 수 있습니다(원본 .hwp는 그대로).')
+  })
+
   test('보기 모드 기본 탭은 파일이고 서식·표 control은 꺼져 있다', () => {
     const markup = render({ characterStyleAvailable: true, paragraphStyleAvailable: true, cellStyleAvailable: true })
     expect(tabs(markup).find(({ selected }) => selected)?.label).toBe('파일')

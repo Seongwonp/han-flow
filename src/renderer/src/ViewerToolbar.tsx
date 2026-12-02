@@ -226,7 +226,9 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
   // 리본 control을 눌러도 문서 caret·선택이 편집 surface에 남도록 focus 이동을 막는다.
   const keepCaret = (event: { preventDefault(): void }) => event.preventDefault()
   const editingHint = fixedDocument
-    ? 'HWP 문서는 읽기 전용입니다.'
+    ? canStartEditing
+      ? 'HWP 문서는 읽기 전용입니다. HWPX로 변환해 편집하면 사용할 수 있습니다(원본 .hwp는 그대로).'
+      : 'HWP 문서는 읽기 전용입니다.'
     : canStartEditing
       ? '편집 시작을 누르면 사용할 수 있습니다.'
       : 'HWPX 문서를 열고 편집을 시작하면 사용할 수 있습니다.'
@@ -359,7 +361,10 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
           <button aria-label="다음 검색 결과" onClick={() => onSearchStep(1)} disabled={!searchPageCount}>↓</button>
           <button aria-label="검색 닫기" onClick={onSearchClose}>×</button>
         </div>}
-        {canStartEditing && !editing && <button className="viewer-start-editing" aria-label="HWPX 편집 시작" onClick={onStartEditing} disabled={documentLoading || loading}>편집 시작</button>}
+        {canStartEditing && !editing && (fixedDocument
+          // .hwp는 HWPX로 변환한 사본을 편집한다. 원본 .hwp에는 쓰지 않는다.
+          ? <button className="viewer-start-editing" aria-label="HWPX로 변환해 편집 시작" title="HWPX로 바꾼 사본을 편집합니다. 원본 .hwp는 바뀌지 않습니다." onClick={onStartEditing} disabled={documentLoading || loading}>HWPX로 변환해 편집</button>
+          : <button className="viewer-start-editing" aria-label="HWPX 편집 시작" onClick={onStartEditing} disabled={documentLoading || loading}>편집 시작</button>)}
         {editing && <span className="viewer-editing-badge">HWPX 편집</span>}
       </div>
     </div>

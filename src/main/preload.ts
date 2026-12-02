@@ -80,6 +80,8 @@ const api = {
     invokeEditing<EditingPrepareHwpConversionResult>('editing:prepareHwpConversion', request),
   startConvertedEditing: (request: EditingStartConvertedRequest) =>
     invokeEditing<EditingStartConvertedResult>('editing:startConverted', request),
+  // 변환 전에 한 번 보여 주는 안내(main 대화상자). [변환해 편집]이면 confirmed: true.
+  confirmHwpConversion: () => invokeEditing<{ confirmed: boolean }>('editing:confirmHwpConversion'),
   // main이 [복구]를 고른 기록을 알려 준다. renderer는 원본을 연 뒤 recoverEditing으로 기록을 replay한다.
   // .hwp 변환 session이면 filePath는 복구 폴더의 변환본(HWPX)이고 originalPath가 원본 .hwp다(제목용).
   onRecoveryStart: (listener: (payload: { filePath: string; journalId: string; originalPath?: string }) => void) => {
