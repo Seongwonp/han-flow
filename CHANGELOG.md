@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 공개 corpus 기대값
+
+- `ext-hwpxlib-para-heads`의 번호 붙은 문단 15 → 22: 개요 문단 7개에 번호가 붙고(`1.`·`가.`·`1)`), 하위 수준 번호가 `^1.1.` 대신 `3.1.`로 펼쳐짐(문단 번호 규칙 변경에 따른 의도한 변경)
+
 ### 열기·큰 문서 벤치마크
 
 - `corpus:open-bench`(묶음 A 열기·묶음 C 큰 문서: rhwp 해석·SVG·HWPX 내보내기와 Han-Flow 열기·decode 시간·메모리, 종류·형식별 중앙값·p95). `corpus:side-by-side`에 `--kind`·`--exclude-kind`
