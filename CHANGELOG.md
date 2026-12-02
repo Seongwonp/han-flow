@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 검증 스크립트 고침
+
+- `verify:pdf`·`verify:hwp-matrix`의 `pdftotext`에 `-enc UTF-8`(Windows에서 Git의 Xpdf가 잡히면 한글이 빠짐), 공개 HWP fixture FileHeader 검사에서 압축 flag 허용(한/글 템플릿 문서는 압축이 기본)
+
 ### 측정: 나란히 비교 대상 확대·표 셀·찾아 바꾸기, Han-Flow 렌더 비교, rhwp 샘플 종류
 
 - `corpus:side-by-side` 대상 선택 확대(여러 run·표 칸), S6 표 셀 글자 넣기·S7 찾아 바꾸기, 해당 없음 따로 집계. `corpus:render-diff`(Han-Flow PDF ↔ 한/글 PDF 쪽별 차이). `corpus:real` 종류 `rhwp샘플`(합계에서 빼고 따로)과 형식별 줄

@@ -171,7 +171,7 @@ try {
   let pdfText = ''
   if (pdf.artifacts) {
     try {
-      pdfText = (await run('pdftotext', [join(pdf.artifacts, 'document.pdf'), '-'])).replace(/\s+/gu, '')
+      pdfText = (await run('pdftotext', ['-enc', 'UTF-8', join(pdf.artifacts, 'document.pdf'), '-'])).replace(/\s+/gu, '')
     } finally {
       await rm(pdf.artifacts, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
@@ -205,7 +205,8 @@ try {
   )
   check(
     bakeoff.results.every((result) =>
-      Object.values(result.container?.flags ?? {}).every((enabled) => enabled === false)
+      // 압축은 한/글이 만든 문서의 기본값이라 허용한다. 암호·배포용·스크립트·DRM은 꺼져 있어야 한다.
+      Object.entries(result.container?.flags ?? {}).every(([name, enabled]) => name === 'compressed' || enabled === false)
     ),
     '공개 fixture에 예상하지 않은 FileHeader flag가 설정됨',
     failures

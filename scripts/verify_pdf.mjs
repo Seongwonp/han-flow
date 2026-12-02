@@ -108,13 +108,13 @@ try {
     const match = pageInfo.match(/^Page\s+\d+\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts/m)
       ?? pageInfo.match(/^Page size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts/m)
     pdfPageSizes.push(match ? { widthPoints: Number(match[1]), heightPoints: Number(match[2]) } : null)
-    const { standardOutput } = await run('pdftotext', ['-f', String(page), '-l', String(page), '-layout', pdfPath, '-'])
+    const { standardOutput } = await run('pdftotext', ['-f', String(page), '-l', String(page), '-enc', 'UTF-8', '-layout', pdfPath, '-'])
     const census = textCensus(standardOutput)
     pdfCensus.push(census)
     pdfPageTexts.push(standardOutput)
     pdfTextCounts.push(census.comparable)
   }
-  const { standardOutput: pdfText } = await run('pdftotext', [pdfPath, '-'])
+  const { standardOutput: pdfText } = await run('pdftotext', ['-enc', 'UTF-8', pdfPath, '-'])
   // 화면 census는 mount된 페이지만 있다(`page`는 1부터 센 번호). PDF census는 모든 페이지다.
   const census = pdfTextReport({
     screenCensus: state.pageTextCensus ?? [],
