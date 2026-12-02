@@ -8,6 +8,7 @@ import { DocumentImporter } from './document_importer'
 import { DocumentPathNotAllowedError, DocumentPathRegistry } from './document_path_registry'
 import { HwpConversionSessions } from './hwp_conversion_session'
 import { OpenPathRouter, type OpenPathDecision, type OpenPathRequest } from './open_path_router'
+import { convertedSaveConfirmation, convertedSaveDialogTitle, convertedSavedNotice } from './editing_save_messages'
 import {
   EditingSessionManager,
   INVALID_DESTINATION_MESSAGE,
@@ -226,7 +227,10 @@ async function saveEditingSessionWithDialog(
   confirmPreview: boolean
 ) {
   const testDestination = testValue('HAN_FLOW_EDIT_SAVE_PATH')
+  // `.hwp` 변환 session이면 저장 문구를 변환본에 맞춘다(원본 .hwp는 그대로, `<이름>.hwpx` 충돌 안내).
+  const origin = editingSessions.currentOrigin(senderId)
   if (confirmPreview && !testDestination) {
+    const lossDetail = await lossPolicyDetail(senderId, sessionId)
     const confirmation = await showMessageBox(window, {
       type: 'warning',
       buttons: ['다른 이름으로 저장', '취소'],
@@ -234,8 +238,9 @@ async function saveEditingSessionWithDialog(
       cancelId: 1,
       noLink: true,
       title: 'HWPX 변경본 저장',
-      message: '원본은 그대로 두고 새 HWPX 파일을 만듭니다.',
-      detail: await lossPolicyDetail(senderId, sessionId)
+      ...(origin
+        ? convertedSaveConfirmation(origin.originalPath, lossDetail)
+        : { message: '원본은 그대로 두고 새 HWPX 파일을 만듭니다.', detail: lossDetail })
     })
     if (confirmation.response !== 0) return { outcome: 'cancelled' as const }
   }
@@ -245,7 +250,7 @@ async function saveEditingSessionWithDialog(
   let overwrite = false
   if (!destinationPath) {
     const selection = await showSaveDialog(window, {
-      title: 'HWPX 변경본을 다른 이름으로 저장',
+      title: origin ? convertedSaveDialogTitle() : 'HWPX 변경본을 다른 이름으로 저장',
       // 변환 session은 원본 .hwp 폴더를 권한다. 원본 폴더가 옮겨졌거나 지워졌으면 마지막 대화상자 폴더로 둔다(R8).
       defaultPath: saveAsDefaultPath(editingSessions.suggestedSaveAsPath(senderId, sessionId), existsSync, lastDialogDirectory),
       filters: [{ name: 'HWPX 문서', extensions: ['hwpx'] }],
@@ -284,7 +289,8 @@ async function saveEditingSessionWithDialog(
 
   return {
     outcome: 'saved' as const,
-    ...(await editingSessions.saveAs(senderId, sessionId, destinationPath, { overwrite }))
+    ...(await editingSessions.saveAs(senderId, sessionId, destinationPath, { overwrite })),
+    ...(origin ? { savedNotice: convertedSavedNotice() } : {})
   }
 }
 

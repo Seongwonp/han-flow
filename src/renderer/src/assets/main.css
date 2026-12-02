@@ -178,6 +178,11 @@ button { font: inherit; }
 .viewer-object-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-object-banner button { flex: none; height: 24px; padding: 0 10px; font-size: 12px; }
 .viewer-object-banner-details { margin: 0; padding: 4px 16px 8px 32px; background: #fff7e0; border-bottom: 1px solid #e6cf8f; color: #5c4400; font-size: 12px; }
+.viewer-conversion-report { flex: none; max-height: 40vh; overflow: auto; padding: 6px 16px 8px; background: #eef4fb; border-bottom: 1px solid #b9cde4; color: #23384f; font-size: 12px; }
+.viewer-conversion-report-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.viewer-conversion-report-header button { height: 24px; padding: 0 10px; font-size: 12px; }
+.viewer-conversion-report-heading { margin-top: 6px; font-weight: 600; }
+.viewer-conversion-report ul { margin: 2px 0 0; padding-left: 18px; }
 .viewer-empty { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #4d5560; }
 .viewer-empty h1, .viewer-empty p { margin: 0; }
 .viewer-empty button { padding: 0 16px; }
@@ -191,7 +196,7 @@ button { font: inherit; }
 @media print {
   @page { margin: 0; }
   html, body, #root, .viewer-app { width: auto; height: auto; overflow: visible; background: white; }
-  .viewer-toolbar, .viewer-status, .viewer-object-banner, .viewer-object-banner-details { display: none !important; }
+  .viewer-toolbar, .viewer-status, .viewer-object-banner, .viewer-object-banner-details, .viewer-conversion-report { display: none !important; }
   .viewer-stage { overflow: visible; padding: 0; background: white; }
   .viewer-pages { align-items: flex-start; gap: 0; transform: none !important; }
   .viewer-page { box-shadow: none; break-after: page; page-break-after: always; }

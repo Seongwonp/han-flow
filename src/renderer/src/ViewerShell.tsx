@@ -6,6 +6,8 @@ import {
   objectPlaceholderNotice,
   totalObjectPlaceholders
 } from '../../core/document/object_placeholder'
+import type { HwpConversionReport } from '../../core/document/hwp_conversion'
+import { hwpConversionReportSections } from './hwp_conversion_report'
 
 interface ViewerStageProps {
   stageRef: RefObject<HTMLElement>
@@ -186,6 +188,11 @@ interface ViewerStatusBarProps {
   /** 원본처럼 그리지 못해 자리 표시로 보여 주는 개체 수. 0이면 표시하지 않는다. */
   objectPlaceholderCount?: number
   onShowObjectPlaceholders?: () => void
+  /** `.hwp` 변환 session이고 변환 보고서가 있으면 true. 상태 막대에 [변환 보고서] 단추를 둔다. */
+  conversionReportAvailable?: boolean
+  onShowConversionReport?: () => void
+  /** 조판 뒤 rhwp 보기와 Han-Flow 편집 쪽 수가 다를 때 한 줄 알림(막지 않는다). */
+  conversionPageNotice?: { code: string; text: string } | null
 }
 
 export function ViewerStatusBar(props: ViewerStatusBarProps) {
@@ -209,7 +216,10 @@ export function ViewerStatusBar(props: ViewerStatusBarProps) {
     openTimingSlow,
     pdfStatus,
     objectPlaceholderCount,
-    onShowObjectPlaceholders
+    onShowObjectPlaceholders,
+    conversionReportAvailable,
+    onShowConversionReport,
+    conversionPageNotice
   } = props
 
   return <footer className="viewer-status" title={title}>
@@ -231,6 +241,17 @@ export function ViewerStatusBar(props: ViewerStatusBarProps) {
       title="화면에 완전히 표시되지 않는 개체 자세히 보기"
       onClick={onShowObjectPlaceholders}
     >표시 못 한 개체 {objectPlaceholderCount}</button>}
+    {conversionPageNotice && <span
+      className="viewer-status-warn"
+      data-note={conversionPageNotice.code}
+      title="보기 화면(rhwp)과 편집 화면(Han-Flow)의 쪽 나눔이 다릅니다. 편집은 그대로 할 수 있습니다."
+    >{conversionPageNotice.text}</span>}
+    {conversionReportAvailable && <button
+      type="button"
+      className="viewer-status-link"
+      title="HWPX 변환 점검 결과 보기"
+      onClick={onShowConversionReport}
+    >변환 보고서</button>}
   </footer>
 }
 
@@ -256,4 +277,25 @@ export function ObjectPlaceholderBanner({ counts, expanded, onToggleDetails, onD
       <li>원본 개체는 HWPX로 저장할 때 그대로 보존합니다. PDF에는 화면과 같은 자리 표시로 나옵니다.</li>
     </ul>}
   </>
+}
+
+interface HwpConversionReportPanelProps {
+  report: HwpConversionReport
+  /** 조판을 잰 뒤 Han-Flow 편집 쪽 수. 조판 전이면 없다. */
+  layoutPages?: number
+  onClose: () => void
+}
+
+/** 변환 보고서. 우리 점검 → 알림 → rhwp 자체 보고 순서이고 수치만 보인다. 인쇄·PDF에는 나오지 않는다. */
+export function HwpConversionReportPanel({ report, layoutPages, onClose }: HwpConversionReportPanelProps) {
+  return <section className="viewer-conversion-report" role="region" aria-label="변환 보고서">
+    <div className="viewer-conversion-report-header">
+      <strong>변환 보고서</strong>
+      <button type="button" aria-label="변환 보고서 닫기" title="변환 보고서 닫기" onClick={onClose}>닫기</button>
+    </div>
+    {hwpConversionReportSections(report, layoutPages).map((section) => <div key={section.heading}>
+      <div className="viewer-conversion-report-heading">{section.heading}</div>
+      <ul>{section.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+    </div>)}
+  </section>
 }

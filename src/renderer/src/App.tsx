@@ -78,7 +78,7 @@ import {
 import { answerInputFlushRequest, DocumentLayoutMeasurements, EditingImeTransientState, EditingInputFlusher, selectionAfterInput } from './renderer_state'
 import { MeasurementStylesTracker, renderStylesForPage, resolveCharStyles, type ViewerRenderStyles } from './measurement_styles'
 import { useRendererState } from './use_renderer_state'
-import { ObjectPlaceholderBanner, ViewerColumnFlow, ViewerColumnRule, ViewerPageStack, ViewerStage, ViewerStatusBar } from './ViewerShell'
+import { HwpConversionReportPanel, ObjectPlaceholderBanner, ViewerColumnFlow, ViewerColumnRule, ViewerPageStack, ViewerStage, ViewerStatusBar } from './ViewerShell'
 import { countIncompleteObjectPlaceholders, OBJECT_PAGE_HEIGHT_RATIO, totalObjectPlaceholders } from '../../core/document/object_placeholder'
 import { hancomPuaDisplayText } from '../../core/document/hancom_pua_display'
 import { ViewerToolbar } from './ViewerToolbar'
@@ -86,6 +86,8 @@ import { EquationView } from './EquationView'
 import { CroppedPicture, drawableShape, pictureBorderCss, pictureFilterCss, ShapeView } from './ShapeView'
 import { APP_TITLE, documentFileName, documentTitle } from './document_title'
 import { convertedDocumentLabel, hwpConversionRecoveryStatus, runHwpConversionEditing } from './hwp_conversion_flow'
+import { viewEditPageCountNotice } from './hwp_conversion_report'
+import type { HwpConversionReport } from '../../core/document/hwp_conversion'
 import type { RhwpConversionAdapter } from './rhwp_conversion_adapter'
 import { HistoryDirection, resolveShortcut, rendererPlatform } from './keyboard_shortcuts'
 
@@ -2063,6 +2065,9 @@ export default function App() {
   const editingTransient = useRef(new EditingImeTransientState())
   // .hwp를 HWPX로 변환해 편집하는 중이면 원본 .hwp 경로(상단 이름·PDF 제목에 쓴다). 창 제목은 main이 `(변환본)`을 붙인다.
   const [convertedFrom, setConvertedFrom] = useState<string | null>(null)
+  // 이번 변환의 점검 보고서(수치만). 복구로 연 변환 session에는 없다. 상태 막대 [변환 보고서]로 연다.
+  const [conversionReport, setConversionReport] = useState<HwpConversionReport | null>(null)
+  const [conversionReportOpen, setConversionReportOpen] = useState(false)
   // 변환 중(안내·변환·점검)에는 [HWPX로 변환해 편집]을 다시 누르지 못하게 한다.
   const [hwpConverting, setHwpConverting] = useState(false)
   // 변환 안내를 확인한 문서 열기(load id). 같은 문서를 연 동안은 다시 묻지 않는다(Q6).
@@ -2139,6 +2144,9 @@ export default function App() {
   const [activeDecorationPage, setActiveDecorationPage] = useState<number>()
   const decorations = useMemo(() => effectiveDocument ? resolvePageDecorations(effectiveDocument, pages) : [], [effectiveDocument, pages])
   const pageCount = fixedDocument?.pageCount ?? pages.length
+  // 변환 session에서 조판을 잰 뒤의 Han-Flow 편집 쪽 수. rhwp 보기 쪽 수와 다르면 상태 막대에 알린다(막지 않음).
+  const conversionLayoutPages = conversionReport && !fixedDocument && layoutMeasurements ? pages.length : undefined
+  const conversionPageNotice = viewEditPageCountNotice(conversionReport, conversionLayoutPages)
   const hasDocument = Boolean(effectiveDocument || fixedDocument)
   const virtualized = pageCount > 50 && !printing
   // 쪽마다 그 구역 쪽 설정의 용지 크기(CSS px). 구역마다 쪽 크기가 다르면 가상화·PDF 용지가 쪽마다 이 크기를 쓴다.
@@ -2255,6 +2263,8 @@ export default function App() {
     // 진행 중인 .hwp 변환은 버린다(결과는 load id로도 버린다).
     if (hwpConversionAdapter) void hwpConversionAdapter.then((adapter) => adapter.cancel())
     setConvertedFrom(null)
+    setConversionReport(null)
+    setConversionReportOpen(false)
     hwpNoticeAcceptedLoadId.current = null
     setOpenedPath(null)
     showDocument(null)
@@ -3240,6 +3250,8 @@ export default function App() {
       showDocument(result.document, result.projectionId)
       setSectionProgress({ loaded: result.document.sections.length, total: result.document.sections.length })
       setConvertedFrom(filePath)
+      setConversionReport(result.report)
+      setConversionReportOpen(false)
       setEditingSelectionNotice(null)
       setEditing({
         sessionId: result.sessionId,
@@ -3319,6 +3331,8 @@ export default function App() {
     setPendingRecovery(null)
     // 변환 session 복구: 변환본(HWPX)을 열었지만 이름·PDF 제목은 원본 .hwp로 둔다(창 제목은 main이 정한다).
     if (originalPath) setConvertedFrom(originalPath)
+    setConversionReport(null)
+    setConversionReportOpen(false)
     void (async () => {
       setEditingStatus('편집 내용 복구 중…')
       try {
@@ -3421,8 +3435,10 @@ export default function App() {
         : result.previewStatus === 'omitted'
           ? 'Preview 없음'
           : 'Preview 일치'
-      setEditingStatus(
-        `저장 완료 · r${result.savedRevision} · ${savedName} · ${savedStructures} · ${previewStatus}`
+      setEditingStatus(result.savedNotice
+        // 변환 session: .hwpx로 저장했고 원본 .hwp는 그대로라는 안내를 앞에 둔다.
+        ? `저장 완료 · r${result.savedRevision} · ${savedName} · ${result.savedNotice} · ${previewStatus}`
+        : `저장 완료 · r${result.savedRevision} · ${savedName} · ${savedStructures} · ${previewStatus}`
       )
     } catch (reason) {
       const status = editingErrorStatus('저장', reason) ?? '편집 중'
@@ -3660,6 +3676,11 @@ export default function App() {
       onToggleDetails={() => setObjectNotice((current) => ({ ...current, expanded: !current.expanded }))}
       onDismiss={() => setObjectNotice({ dismissed: true, expanded: false })}
     />}
+    {editing && convertedFrom && conversionReport && conversionReportOpen && <HwpConversionReportPanel
+      report={conversionReport}
+      layoutPages={conversionLayoutPages}
+      onClose={() => setConversionReportOpen(false)}
+    />}
     <ViewerStage
       stageRef={stageRef}
       loading={loading}
@@ -3829,6 +3850,9 @@ export default function App() {
       pdfStatus={pdfStatus}
       objectPlaceholderCount={effectiveDocument ? objectPlaceholderTotal : 0}
       onShowObjectPlaceholders={() => setObjectNotice({ dismissed: false, expanded: true })}
+      conversionReportAvailable={Boolean(editing && convertedFrom && conversionReport)}
+      onShowConversionReport={() => setConversionReportOpen((open) => !open)}
+      conversionPageNotice={editing && convertedFrom ? conversionPageNotice : null}
     />
   </main>
 }

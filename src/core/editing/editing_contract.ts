@@ -210,7 +210,8 @@ export interface EditingCellStyleRequest extends EditingStyleRequestBase {
 
 export type EditingSaveAsDialogResult =
   | { outcome: 'cancelled' }
-  | ({ outcome: 'saved' } & EditingSavedResult)
+  /** `savedNotice`: `.hwp` 변환 session이면 main이 붙이는 저장 뒤 안내(원본 .hwp는 그대로). */
+  | ({ outcome: 'saved'; savedNotice?: string } & EditingSavedResult)
 
 export type EditingResolveDirtyResult =
   | { outcome: 'cancelled' }

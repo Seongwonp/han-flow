@@ -1,4 +1,37 @@
+import * as nodePath from 'path'
 import { HwpxSaveAsError } from '../core/editing/save_as'
+
+/** `.hwp` 변환본을 저장한 뒤 상태 막대에 덧붙이는 안내(장기 계획 6.1 5단계). */
+export function convertedSavedNotice(): string {
+  return '.hwpx로 저장했습니다(원본 .hwp는 그대로) · 한/글에서 그대로 열립니다. .hwp가 꼭 필요하면 한/글에서 다른 이름으로 저장하세요'
+}
+
+/** 변환 session의 저장 위치 창 제목. */
+export function convertedSaveDialogTitle(): string {
+  return '변환본을 .hwpx로 저장 (원본 .hwp는 그대로)'
+}
+
+/**
+ * 변환 session의 저장 확인 창 문구. 권하는 `<stem>.hwpx`가 원본 옆에 이미 있을 수 있다(R5, 흔히 전에 변환해 저장한 파일).
+ * 그러면 OS 저장 창이 바꿀지 먼저 묻고, 그 파일이 다른 창에서 편집 중이면 보호한 원본이라 거부한다.
+ */
+export function convertedSaveConfirmation(
+  originalPath: string,
+  lossDetail: string,
+  pathApi: Pick<typeof nodePath, 'basename' | 'extname'> = nodePath
+): { message: string; detail: string } {
+  const name = pathApi.basename(originalPath)
+  const saveName = `${pathApi.basename(originalPath, pathApi.extname(originalPath)) || name}.hwpx`
+  return {
+    message: '변환본을 새 .hwpx 파일로 저장합니다. 원본 .hwp는 바뀌지 않습니다.',
+    detail: [
+      `원본: ${name} · 권하는 이름: ${saveName}`,
+      `원본 옆에 ${saveName}가 이미 있으면(예: 전에 변환해 저장한 파일) 저장 창이 바꿀지 먼저 묻습니다.`,
+      '그 파일이 다른 창에서 열려 있으면 그 자리에는 저장할 수 없으니 다른 이름을 고르세요.',
+      lossDetail
+    ].filter(Boolean).join('\n')
+  }
+}
 
 export const PROTECTED_DESTINATION_MESSAGE =
   '열려 있는 원본 문서는 덮어쓸 수 없습니다. 다른 이름이나 다른 폴더를 선택해 주세요.'
