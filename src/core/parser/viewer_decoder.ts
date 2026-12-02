@@ -24,6 +24,7 @@ import { isPlainSubList, ParagraphStructureAccess, paragraphStructureViolation }
 import { TableCaretAccess, tableCaretTarget } from '../editing/table_caret'
 import { HwpxPackageIndex, HwpxReadablePackage } from './package_reader'
 import { ImageResourceBudget } from './resource_budget'
+import { MAX_HEAD_LEVEL, ParagraphNumbering, ParagraphNumberingDefinitions } from '../document/paragraph_numbering'
 
 const num = (value?: string): number => Number(value ?? 0)
 const children = (node: OrderedXmlNode, name: string): OrderedXmlNode[] => node.children.filter((child) => child.name === name)
@@ -950,6 +951,7 @@ function decodeHeader(nodes: OrderedXmlNode[]) {
   const paraStyles: Record<string, ViewerParaStyle> = {}
   const bullets = Object.fromEntries(all.filter((node) => node.name === 'hh:bullet').map((node) => [node.attributes.id, node.attributes.char ?? '•']))
   const numberings = Object.fromEntries(all.filter((node) => node.name === 'hh:numbering').map((node) => [node.attributes.id, children(node, 'hh:paraHead').map((head) => ({ pattern: textOf(head), format: head.attributes.numFormat ?? 'DIGIT' }))]))
+  const numberingDefinitions = decodeNumberingDefinitions(all)
   all.filter((node) => node.name === 'hh:paraPr').forEach((style) => {
     // HwpUnitChar `hp:case` 밖(직접 `hh:margin`, `hp:default`)의 문단 여백·들여쓰기는 HWPUNIT의 2배로 저장된다.
     const margin = paragraphMetricNode(style, 'hh:margin')
@@ -997,7 +999,7 @@ function decodeHeader(nodes: OrderedXmlNode[]) {
     const { id, charPrIDRef } = style.attributes
     if (id !== undefined && charPrIDRef !== undefined && !(id in styleCharacterIds)) styleCharacterIds[id] = charPrIDRef
   })
-  return { fonts, charStyles, paraStyles, cellStyles, styleCharacterIds }
+  return { fonts, charStyles, paraStyles, cellStyles, styleCharacterIds, numberings: numberingDefinitions }
 }
 
 /**
@@ -1043,21 +1045,56 @@ function objectPlaceholderDiagnostics(section: ViewerSection, source: string): V
   }))
 }
 
-function applyParagraphMarkers(paragraphs: ViewerParagraph[], paraStyles: Record<string, ViewerParaStyle>): ViewerParagraph[] {
-  const counters: Record<string, number> = {}
+/**
+ * 번호 정의(`hh:numbering`) 수준별 시작 번호·번호 모양·번호 모양 글자. 수준은 `level` 속성(1부터)이 있으면 그것을, 없으면 순서를 쓴다.
+ * 번호 모양 글자는 요소 글과 `text` 속성 어느 쪽에도 올 수 있어 둘을 잇는다.
+ */
+function decodeNumberingDefinitions(all: OrderedXmlNode[]): ParagraphNumberingDefinitions {
+  const definitions: ParagraphNumberingDefinitions = {}
+  for (const node of all) {
+    if (node.name !== 'hh:numbering' || node.attributes.id === undefined) continue
+    const heads: ParagraphNumberingDefinitions[string] = {}
+    children(node, 'hh:paraHead').forEach((head, index) => {
+      const declared = Number(head.attributes.level)
+      const level = Number.isInteger(declared) && declared >= 1 ? declared : index + 1
+      if (level > MAX_HEAD_LEVEL) return
+      const start = Number(head.attributes.start)
+      heads[level] = {
+        level,
+        start: Number.isInteger(start) ? start : 1,
+        format: head.attributes.numFormat ?? 'DIGIT',
+        pattern: textOf(head) + (head.attributes.text ?? '')
+      }
+    })
+    definitions[node.attributes.id] = heads
+  }
+  return definitions
+}
+
+/** 구역 개요 번호 정의 id(`hp:secPr outlineShapeIDRef`). 구역 정의는 구역 첫 문단에 있다. */
+function sectionOutlineId(root: OrderedXmlNode | undefined): string | undefined {
+  const first = root ? child(root, 'hp:p') : undefined
+  const secPr = first ? descendants(first, 'hp:secPr')[0] : undefined
+  const value = secPr?.attributes.outlineShapeIDRef
+  return value === undefined || value === '' ? undefined : value
+}
+
+/**
+ * 문단 머리 글자(글머리표·번호)를 문서 순서대로 붙인다. 번호 계수기(`ParagraphNumbering`)는 구역 본문과 그 안 표 칸이 함께 쓴다.
+ * 구역마다 따로 해석해야 편집 뒤 바뀐 구역만 다시 해석할 수 있으므로 구역을 넘어서는 잇지 않는다(대부분 문서는 구역 하나).
+ */
+function applyParagraphMarkers(
+  paragraphs: ViewerParagraph[],
+  paraStyles: Record<string, ViewerParaStyle>,
+  numbering: ParagraphNumbering,
+  outlineId?: string
+): ViewerParagraph[] {
   return paragraphs.map((paragraph) => {
     const heading = paraStyles[paragraph.paraStyleId]?.heading
-    let marker: string | undefined
-    if (heading?.type === 'BULLET') marker = heading.bullet
-    if (heading?.type === 'NUMBER') {
-      const key = `${heading.idRef}:${heading.level}`
-      counters[key] = (counters[key] ?? 0) + 1
-      const token = `^${heading.level + 1}`
-      marker = heading.numberPattern?.replace(token, String(counters[key])) || `${counters[key]}.`
-    }
+    const marker = heading?.type === 'BULLET' ? heading.bullet : numbering.next(heading, outlineId)
     const content = paragraph.content.map((item) => item.type === 'table' ? {
       ...item,
-      rows: item.rows.map((row) => ({ ...row, cells: row.cells.map((cell) => ({ ...cell, paragraphs: applyParagraphMarkers(cell.paragraphs, paraStyles) })) }))
+      rows: item.rows.map((row) => ({ ...row, cells: row.cells.map((cell) => ({ ...cell, paragraphs: applyParagraphMarkers(cell.paragraphs, paraStyles, numbering, outlineId) })) }))
     } : item)
     return { ...paragraph, marker, content }
   })
@@ -1070,6 +1107,8 @@ export interface ViewerHeaderProjection {
   paraStyles: ViewerDocument['paraStyles']
   cellStyles: ViewerDocument['cellStyles']
   styleCharacterIds: ParagraphStyleCharacterIds
+  /** 문단 머리 번호 정의(번호 글자를 펼치는 데만 쓴다). */
+  numberings: ParagraphNumberingDefinitions
 }
 
 export function decodeViewerHeader(nodes: OrderedXmlNode[]): ViewerHeaderProjection {
@@ -1175,6 +1214,7 @@ export function decodeViewerSection(
   const sectionIndex = Number(path.match(/section(\d+)\.xml$/)?.[1] ?? 0)
   const root = nodes.find((node) => node.name === 'hs:sec')
   const footnoteSettings = decodeFootnoteSettings(root)
+  const outlineId = sectionOutlineId(root)
   const context: DecodeContext = {
     sectionPath: path,
     sourceSection: path,
@@ -1194,7 +1234,9 @@ export function decodeViewerSection(
           const breakSetting = header.paraStyles[paragraph.paraStyleId]?.breakSetting
           return columnLayout || breakSetting ? { ...paragraph, ...(columnLayout ? { columnLayout } : {}), ...(breakSetting ? { breakSetting } : {}) } : paragraph
         }),
-        header.paraStyles
+        header.paraStyles,
+        new ParagraphNumbering(header.numberings),
+        outlineId
       )
     : []
   const section: ViewerSection = {
@@ -1206,11 +1248,11 @@ export function decodeViewerSection(
     ...(footnoteSettings ? { footnoteSettings } : {}),
     headers: decodeHeaderFooters(nodes, 'hp:header', sectionIndex, context).map((control) => ({
       ...control,
-      paragraphs: applyParagraphMarkers(control.paragraphs, header.paraStyles)
+      paragraphs: applyParagraphMarkers(control.paragraphs, header.paraStyles, new ParagraphNumbering(header.numberings), outlineId)
     })),
     footers: decodeHeaderFooters(nodes, 'hp:footer', sectionIndex, context).map((control) => ({
       ...control,
-      paragraphs: applyParagraphMarkers(control.paragraphs, header.paraStyles)
+      paragraphs: applyParagraphMarkers(control.paragraphs, header.paraStyles, new ParagraphNumbering(header.numberings), outlineId)
     }))
   }
   return {
@@ -1268,7 +1310,7 @@ export function assembleViewerDocument(
   resources: ViewerDocument['resources'],
   sections: readonly DecodedViewerSection[]
 ): ViewerDocument {
-  const { styleCharacterIds: _styleCharacterIds, ...styles } = header
+  const { styleCharacterIds: _styleCharacterIds, numberings: _numberings, ...styles } = header
   return {
     page: geometry.page,
     ...styles,

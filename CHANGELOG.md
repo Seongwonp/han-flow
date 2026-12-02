@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 문단 번호를 한/글 규칙으로 계산
+
+- 개요·번호 문단 번호(`paragraph_numbering.ts`): 번호 정의를 같이 쓰는 개요·번호 문단의 계수기 공유, 하위 수준 초기화, 상위 수준 토큰·시작 번호·번호 모양, `^n`·`^N`, 정의 없는 개요 기본 모양. 표 칸 문단도 구역 순서대로 이어 센다
+
 ### CI 복구: 공개 HWP fixture 다시 생성
 
 - `synthetic-layout.hwp`가 `createEmpty`(글자 크기·장평 0)로 만든 문서라 rhwp 0.9.1에서 글자가 0 크기로 그려져 HWP PDF가 비던 문제(12-01부터 Linux·Windows CI 실패)를 rhwp 한/글 빈 문서 템플릿으로 다시 생성해 고침

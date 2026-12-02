@@ -50,6 +50,14 @@ MIT 라이선스 원문은 macOS 앱의
 - 저작권: Copyright (c) 2025–2026 Edward Kim
 - 라이선스: MIT(위 `@rhwp/core`와 같은 원문 `rhwp-MIT.txt`)
 
+### rhwp 문단 번호 계산 규칙
+
+- 역할: 개요·번호 문단의 번호 글자 계산(`src/core/document/paragraph_numbering.ts`: 번호 정의 id 하나를 계수기로 공유, 하위 수준
+  초기화, `^n`·`^N` 수준 경로 토큰, 정의 없는 개요의 기본 모양). 코드는 옮기지 않고 규칙만 Han-Flow 말투로 새로 썼다
+- 출처: rhwp `src/renderer/layout.rs`·`src/renderer/utils.rs`의 번호 계산(https://github.com/edwardkim/rhwp, main `981ce66b`, v0.9.1)
+- 저작권: Copyright (c) 2025–2026 Edward Kim
+- 라이선스: MIT(위 `@rhwp/core`와 같은 원문 `rhwp-MIT.txt`)
+
 ## 개발 전용 구성요소
 
 ### `kordoc` 4.2.7

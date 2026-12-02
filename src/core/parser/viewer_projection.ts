@@ -188,6 +188,8 @@ export class ViewerProjectionCache {
     let styleDefinitions: ReturnType<typeof changedStyleDefinitions> | undefined
     if (headerChanged) {
       header = decodeViewerHeader(await sourcePackage.readOrderedXml(state.index.headerPath))
+      // 문단 번호는 구역 안 문서 순서로 세고 다른 수준 정의(시작 번호·번호 모양)도 쓰므로, 번호 정의가 바뀌면 모든 구역을 다시 해석한다.
+      if (JSON.stringify(header.numberings) !== JSON.stringify(state.header.numberings)) state.sections.forEach((_section, position) => dirty.add(position))
       const affected = changedHeaderInputs(state.header, header)
       if (affected.paraStyles.size || affected.styles.size) {
         state.sections.forEach((section, position) => {
