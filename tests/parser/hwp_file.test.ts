@@ -70,6 +70,19 @@ test.each([
     .toThrow(expect.objectContaining<HwpFileError>({ code, message }))
 })
 
+test('CFB 머리의 FAT 섹터 수를 필요량보다 크게 선언한 옛 한/글 파일도 연다', () => {
+  // 옛 한/글은 FAT 섹터 수(offset 44)를 실제 필요량보다 크게 저장한다(실제 문서 12종 가운데 7종). 상한을 두면 정상 파일이 열리지 않으므로
+  // 선언값으로 거부하지 않는다. cfb는 FAT를 파일 안에서만 읽으므로 선언이 파일 섹터 수보다 커도 읽는 양은 파일 크기 안이다.
+  const base = Buffer.from(hwpFixture())
+  const sectorSize = 1 << base.readUInt16LE(30)
+  const fileSectors = Math.floor((base.length - sectorSize) / sectorSize)
+  for (const declared of [base.readUInt32LE(44) + 3, fileSectors, fileSectors + 1, 63]) {
+    const inflated = Buffer.from(base)
+    inflated.writeUInt32LE(declared, 44)
+    expect(validateHwpContainer(new Uint8Array(inflated)).version).toBe('5.0.3.2')
+  }
+})
+
 test('200 MiB를 넘는 입력은 WASM에 전달하기 전에 거부한다', () => {
   expect(() => validateHwpContainer(hwpFixture(), MAX_HWP_BYTES + 1))
     .toThrow(expect.objectContaining({ code: 'HWP_FILE_SIZE' }))

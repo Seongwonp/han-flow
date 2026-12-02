@@ -117,6 +117,39 @@ describe('한컴 수식 script 해석', () => {
     expect(mml(script)).toBe(expected)
   })
 
+  // 옛 한/글(2007년 무렵)은 `_`·`^` 바로 뒤에 빈칸 기호만 두거나 아무것도 두지 않은 수식을 저장한다. 빈 첨자는 붙이지 않고, 바로 뒤
+  // 빈칸 기호는 삼켜 뒤 over의 분자를 빼앗지 않게 하며, 닫는 괄호·한계 명령은 그대로 둔다(합성 예시).
+  test.each([
+    ['{ 5_`} over {9 }', '<mfrac><mn>5</mn><mn>9</mn></mfrac>'],
+    ['{7_`}over {3}', '<mfrac><mn>7</mn><mn>3</mn></mfrac>'],
+    ['y-5_` over {y+1}', `<mrow>${it_('y')}<mo>−</mo><mfrac><mn>5</mn><mrow>${it_('y')}<mo>+</mo><mn>1</mn></mrow></mfrac></mrow>`],
+    ['c_` over 50', `<mfrac>${it_('c')}<mn>50</mn></mfrac>`],
+    ['{ y^3}_` over {9 } - x^2 =2', `<mrow><mfrac><msup>${it_('y')}<mn>3</mn></msup><mn>9</mn></mfrac><mo>−</mo><msup>${it_('x')}<mn>2</mn></msup><mo>=</mo><mn>2</mn></mrow>`],
+    ['2^{ 1_` over5}', '<msup><mn>2</mn><mfrac><mn>1</mn><mn>5</mn></mfrac></msup>'],
+    ['x_~ + 1', `<mrow>${it_('x')}<mo>+</mo><mn>1</mn></mrow>`],
+    ['{a+b}^`', `<mrow>${it_('a')}<mo>+</mo>${it_('b')}</mrow>`],
+    ['{p_} over q', `<mfrac>${it_('p')}${it_('q')}</mfrac>`],
+    ['(y^)', `<mrow><mo>(</mo>${it_('y')}<mo>)</mo></mrow>`]
+  ])('빈 첨자 %s', (script, expected) => {
+    expect(mml(script)).toBe(expected)
+  })
+
+  test('빈 위 한계 뒤 to를 계속 읽고, root … of 밖의 OF는 글자다', () => {
+    const plain = (script: string) => {
+      const result = parseEquationScript(script)
+      if (!result.ok) throw new Error(`해석 실패(${script}): ${result.reason}`)
+      return mathPlainText(result.math)
+    }
+    expect(plain('SUM from {j=0}^` to 9_` b_j')).toBe('∑j=09bj')
+    expect(plain('sum _{j=2^` } ^{m_` }b_j')).toBe('∑j=2mbj')
+    expect(plain('lim_{t` rarrow` 0}{t^2 -4_`}over {t-2}')).toBe('limt→0t2−4t−2')
+    expect(mml('SUM from {j=0}^` to 9_` b_j')).toContain('<munderover>')
+    expect(plain('vecOF + vec OQ')).toBe('OF→+OQ→')
+    expect(mml('rm OF _{2}')).toBe('<msub><mi>OF</mi><mn>2</mn></msub>')
+    // 진짜 root … of는 그대로 왼쪽 위 지수다.
+    expect(mml('root 3 of 8')).toContain('<mprescripts/><none/><mn>3</mn>')
+  })
+
   test('공개 fixture(ext-hwpxlib-equation)의 script', () => {
     expect(mml('{"123"} over {123 sqrt {3466}} sum _{34} ^{12}')).toBe(
       '<mrow><mfrac><mtext>123</mtext><mrow><mn>123</mn><mrow class="eq-radical"><mo class="eq-radical-sign" data-eq-stretch="radical">√</mo><mrow class="eq-radicand"><mn>3466</mn></mrow></mrow></mrow></mfrac>' +

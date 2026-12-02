@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 옛 한/글 수식의 빈 첨자, root 밖의 OF
+
+- 수식 script에서 `_`·`^`(`sub`·`sup`·`from`·`to`) 바로 뒤가 빈칸 기호(`` ` ``·`~`)이거나 끝·`}`·줄·칸·`over`류·한계 명령·`right`·`)`·`]`이면 빈 첨자로 보고 붙이지 않음(`equation_script.ts`). 빈칸 기호는 삼켜 뒤 `over`의 분자를 빼앗지 않음. 전에는 `{p_} over q`·`SUM from {j=0}^` to 9`가 script 상자로 떨어졌고, `5_``는 빈칸을 아래첨자로, `(y^)`는 닫는 괄호를 위첨자로 그렸음. `root … of` 밖의 `OF`(`vecOF`, `rm OF _{2}`)는 글자로 그림
+- 회귀 확인: 공개 fixture와 실제 문서 12종의 수식 967개 가운데 원래 성공하던 963개의 출력은 그대로, `OF` 1개가 새로 성공, 닫는 중괄호 없는 3개는 범위 밖
+- CFB 머리의 FAT 섹터 수를 필요량보다 크게 선언한 옛 한/글 `.hwp`(실제 문서 12종 가운데 7종)도 Han-Flow 열기 검사와 rhwp가 받음을 확인하고, 선언값으로 거부하지 않는다는 test를 추가(`tests/parser/hwp_file.test.ts`)
+
 ### 검증 스크립트 고침
 
 - `verify:pdf`·`verify:hwp-matrix`의 `pdftotext`에 `-enc UTF-8`(Windows에서 Git의 Xpdf가 잡히면 한글이 빠짐), 공개 HWP fixture FileHeader 검사에서 압축 flag 허용(한/글 템플릿 문서는 압축이 기본)

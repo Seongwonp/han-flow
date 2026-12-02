@@ -463,7 +463,33 @@ class EquationParser {
     return this.functions.has(node) ? element('mrow', [scripted, element('mspace', [], { width: '0.17em' })]) : scripted
   }
 
-  /** 뒤에 오는 `_`·`^`(`sub`·`sup`)를 붙인다. 첨자 앞 1/4 공백(`` ` ``)은 넘긴다. */
+  /**
+   * 첨자·한계 operand가 비었는지. 옛 한/글은 `_`·`^` 바로 뒤에 빈칸 기호(`` ` ``·`~`)를 붙이거나 아무것도 붙이지 않은 수식을 많이
+   * 저장한다(`{ 1_`} over {2 }`, `(y^)`). 끝·닫는 중괄호·줄·칸, 중위 명령(`over`·`atop`·`choose`), 한계·첨자 명령(`from`·`to`·`sub`·`sup`·
+   * `_`·`^`), `of`·`right`, 닫는 괄호(`)`·`]`)가 바로 오면 빈 첨자다. 그 토큰은 그대로 둔다.
+   */
+  private emptyScriptFollows(): boolean {
+    const token = this.peek()
+    if (['eof', 'rbrace', 'newline', 'tab', 'sub', 'sup'].includes(token.type)) return true
+    if (this.isWord(token, 'OVER', 'ATOP', 'CHOOSE', 'FROM', 'TO', 'OF', 'SUB', 'SUP', 'RIGHT')) return true
+    return token.type === 'symbol' && (token.value === ')' || token.value === ']')
+  }
+
+  /**
+   * 첨자·한계 operand. 바로 뒤 빈칸 기호(`` ` ``·`~`)는 삼키고 빈 첨자로 본다. 남겨 두면 따로 항이 되어 뒤 `over`의 분자를
+   * 빼앗는다(`x-3_` over …`). 빈 첨자면 undefined다(오류가 아니다).
+   */
+  private optionalScriptOperand(lowerLimit: boolean): MathElement | undefined {
+    const token = this.peek()
+    if (token.type === 'thin' || token.type === 'space') {
+      this.take()
+      return undefined
+    }
+    if (this.emptyScriptFollows()) return undefined
+    return lowerLimit ? this.parseLowerOperand() : this.parseOperand()
+  }
+
+  /** 뒤에 오는 `_`·`^`(`sub`·`sup`)를 붙인다. 첨자 앞 1/4 공백(`` ` ``)은 넘긴다. 빈 첨자는 붙이지 않는다. */
   private parseScripts(base: MathElement): MathElement {
     let lower: MathElement | undefined
     let upper: MathElement | undefined
@@ -478,10 +504,10 @@ class EquationParser {
       }
       if (!lower && (token.type === 'sub' || this.isWord(token, 'SUB'))) {
         this.take()
-        lower = this.parseLowerOperand()
+        lower = this.optionalScriptOperand(true)
       } else if (!upper && (token.type === 'sup' || this.isWord(token, 'SUP'))) {
         this.take()
-        upper = this.parseOperand()
+        upper = this.optionalScriptOperand(false)
       } else {
         break
       }
@@ -492,7 +518,7 @@ class EquationParser {
     return base
   }
 
-  /** 큰 연산자·lim의 한계: `_`·`from`은 아래, `^`·`to`는 위. */
+  /** 큰 연산자·lim의 한계: `_`·`from`은 아래, `^`·`to`는 위. 빈 한계(`^``)는 건너뛰고 뒤 `to`를 계속 읽는다. */
   private parseLimits(): { lower?: MathElement; upper?: MathElement } {
     let lower: MathElement | undefined
     let upper: MathElement | undefined
@@ -500,10 +526,10 @@ class EquationParser {
       const token = this.peek()
       if (!lower && (token.type === 'sub' || this.isWord(token, 'SUB', 'FROM'))) {
         this.take()
-        lower = this.parseLowerOperand()
+        lower = this.optionalScriptOperand(true)
       } else if (!upper && (token.type === 'sup' || this.isWord(token, 'SUP', 'TO'))) {
         this.take()
-        upper = this.parseOperand()
+        upper = this.optionalScriptOperand(false)
       } else {
         break
       }
@@ -607,8 +633,10 @@ class EquationParser {
       case 'OVER':
       case 'ATOP':
       case 'CHOOSE':
-      case 'RIGHT':
       case 'OF':
+        // `root … of` 밖의 `OF`는 글자다(`vecOF` → `vec` + `OF` 점 O·F, 화학식 `rm OF _{2}`).
+        break
+      case 'RIGHT':
       case 'FROM':
       case 'TO':
       case 'SUB':
