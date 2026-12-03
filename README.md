@@ -146,15 +146,18 @@ Mac·로컬 기기 측정은 별도 절로 분리합니다. 날짜별 상세는 
 
 ### 현재 재현 가능한 결과
 
-Jest·probe·`verify:matrix`는 2026-10-18 Linux 컨테이너에서 다시 실행한 값이고, 날짜를 적은 행은 그때 측정한 값입니다.
+Jest·probe·`verify:matrix`는 2026-12-02 main(`07adaf4`)의 Linux CI 값이고, 날짜를 적은 행은 그때 측정한 값입니다.
 
 | 관문 | 결과 |
 | --- | --- |
-| Jest (`npm test`) | 99 suites passed·7 skipped, 1,301 passed·18 skipped |
-| parser·검증 script probe (`npm run test:probe`) | 47 passed |
+| Jest (`npm test`) | 114 suites passed·7 skipped, 1,509 passed·16 skipped |
+| parser·검증 script probe (`npm run test:probe`) | 67 passed |
 | `verify:matrix` (Linux 패키지 앱, xvfb) | 통과 |
+| 실제 문서 편집 가능 비율 (`npm run corpus:real -- measure`, 비공개 `.hwp` 12종의 rhwp 변환본, 2026-12-01) | text 편집 97.8%·글자 가중 99.0%·글자 모양 96.5%·문단 모양 90.4%·Enter 56.7%·표 구조 41/230, capability·코어 불일치 0. 문서 본문은 기록하지 않음([기준선](docs/rhwp_baseline_2026-12.md)) |
+| `.hwp` 변환 편집 흐름 (`npm run corpus:real -- flow`, 2026-12-03) | 실제 문서 12종 변환 → 한 글자 편집 → 저장 → 다시 열기 12/12, 바뀐 entry는 편집한 section 하나 |
+| rhwp와 나란히 비교 (`npm run corpus:side-by-side`, 2026-12-01~02) | 한/글 저장본에서 시작해 편집 없이 저장하면 rhwp는 최상위 문단을 모두 다시 쓰고 Han-Flow는 0. 한/글이 읽은 글·쪽 수는 양쪽 다 원본과 같음(6/6)이라 "무손실"을 차별점으로 내세우지 않음([기준선](docs/rhwp_baseline_2026-12.md)) |
 | 공개 HWPX corpus (`npm run verify:corpus`, 2026-09-28) | 39/39 (synthetic 11종 + 한/글 저장본 external 28종, invalid-package 1종 의도적 거부 포함) |
-| 편집 가능 비율 (`npm run corpus:editing-coverage`, 정보용) | 외부 한/글 28종 373 run(2026-10-20): anchor 99.2%·text 편집 98.9%(글자 run 입력·삭제 coverage이지 일반 편집 완성도가 아님. 머리말·꼬리말과 각주·미주 표본은 각 2 run, 글상자 11·메모 2 run뿐)·글자 가중 98.9%·표 셀 66/66·글자 모양 81.8%·문단 모양 99.2%·문단 나눔 283/399(capability·코어 불일치 0)·각주·미주 넣기 325/399(불일치 0)·글자 칸 없는 문단 46/46·표 앞·뒤 caret 19/19 (2026-10-20 앞 측정 81.2%·98.7%·281/399, 2026-10-14 96.0%·94.3%·77.7%·95.0%·270/399, 2026-10-07 89.8%·92.8%·90.2%·44/46, 2026-09-29 79.5%·89.3%·45/66·45.0%·44.8%, [측정](docs/editing_coverage.md)) |
+| 편집 가능 비율 (`npm run corpus:editing-coverage`, 정보용) | 외부 한/글 28종 373 run(2026-10-20, 글자 모양만 2026-12-01): anchor 99.2%·text 편집 98.9%(글자 run 입력·삭제 coverage이지 일반 편집 완성도가 아님. 머리말·꼬리말과 각주·미주 표본은 각 2 run, 글상자 11·메모 2 run뿐. 기능별 소형 표본이라 우선순위 판단에는 위 실제 문서 측정을 씀)·글자 가중 98.9%·표 셀 66/66·글자 모양 93.8%(2026-12-01 복합 run 허용, 앞 81.8%)·문단 모양 99.2%·문단 나눔 283/399(capability·코어 불일치 0)·각주·미주 넣기 325/399(불일치 0)·글자 칸 없는 문단 46/46·표 앞·뒤 caret 19/19 (2026-10-20 앞 측정 81.2%·98.7%·281/399, 2026-10-14 96.0%·94.3%·77.7%·95.0%·270/399, 2026-10-07 89.8%·92.8%·90.2%·44/46, 2026-09-29 79.5%·89.3%·45/66·45.0%·44.8%, [측정](docs/editing_coverage.md)) |
 | 공개 fixture catalog | HWPX 39종(synthetic 11·외부 공개 28)·HWP 1종, core/production/HWP pipeline ID 연결 |
 | Windows CI (`windows-latest`) | test·typecheck·probe·corpus·build·package, 패키지 앱 HWPX·HWP matrix·PDF E2E, 비서명 NSIS artifact 통과 |
 | Linux CI (`ubuntu-latest`, xvfb) | 같은 자동 관문과 `package:linux`, 패키지 앱 HWPX·HWP matrix·PDF E2E, unpacked artifact 통과 |
@@ -222,11 +225,14 @@ A4 세로 fixture(`59528 × 84189 HWPUNIT`, 사방 20mm 여백)를 사용합니�
 | Sprint 5 — Windows 배포 후보 | 진행 중 | 비서명 NSIS artifact, 서명 release 경로·감사·workflow 준비 완료, 인증서·실기 대기 |
 | Sprint 6 — macOS 공개 배포 | macOS 하드웨어 대기 | macOS 13+ 실행, arm64 서명·공증·설치 |
 | V4 — 사용자 배포 | 준비 중 | Sprint 5·6·7 |
+| 장기 계획 0단계 — 재는 틀과 기준선 | 기준선 완료(2026-12-02) | 실제 문서 corpus·무손실 비교·한/글 왕복·rhwp 나란히 비교, G0 판단. 실제 문서 30종 확보는 소유자 몫 |
+| 장기 계획 1단계 — `.hwp` 변환 편집 | 진행 중 | 핵심 흐름(변환·점검·편집·복구·화면·E2E) 완료, 그림·표가 든 문단 글자·찾아 바꾸기·여러 run 글자 모양 남음 |
 
 단일 완료율은 범위와 검증 수준을 숨길 수 있어 공개 완료 판정으로 사용하지 않습니다.
 기능은 코드, 공개 fixture, 실제 문서, 한/글 왕복과 OS별 검증을 순서대로 통과해야 완료입니다.
 
-다음 구현은 미주 문서 끝 배치와 수식의 읽기 전용 모델·fallback입니다.
+2026-12-01부터는 [rhwp를 넘어서는 장기 계획](docs/long_term_plan_beyond_rhwp.md)의 단계로 진행합니다. 다음 구현은 1단계의 남은 일
+(그림·표가 든 문단의 글자 편집, 찾아 바꾸기, 여러 run에 걸친 글자 모양)이고, 순서는 [다음 작업](docs/next_steps.md) 0절에 있습니다.
 
 V3에서는 과거 `contentEditable` prototype을 완성된 기능으로 간주하지 않습니다. 모든 HWPX ZIP
 entry와 unknown XML·binary를 identity round-trip하는 source package, command·transaction,
