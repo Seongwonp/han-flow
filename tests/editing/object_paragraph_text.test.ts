@@ -77,7 +77,9 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
   test('capability는 개체 문단 글자를 열고 개체를 사이에 둔 글자는 범위 scope를 나눈다', () => {
     const lead = byText(T.imageLead)
     const tail = byText(T.imageTail)
-    expect(lead).toMatchObject({ structure: 'TOP_LEVEL_TEXT', objectParagraph: true, structureGate: { split: 'PARAGRAPH_HAS_OBJECT' } })
+    // Enter는 caret마다 열고(2단계 B) 그림 문단의 경계 병합은 막는다.
+    expect(lead).toMatchObject({ structure: 'TOP_LEVEL_TEXT', objectParagraph: true })
+    expect(lead.structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT', mergeNext: 'PARAGRAPH_HAS_OBJECT' })
     expect(lead.tableParagraph).toBeUndefined()
     expect(lead.rangeScope).toBe(`${sectionPath}:object-paragraph:${block(1).id}:0`)
     expect(tail.rangeScope).toBe(`${sectionPath}:object-paragraph:${block(1).id}:1`)
@@ -87,7 +89,8 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
     // 개체를 사이에 두지 않은 run 둘은 같은 scope(여러 run 범위 가능).
     expect(byText(T.runFirst).rangeScope).toBe(byText(T.runSecond).rangeScope)
     // 표와 그림이 함께 든 문단(표 앞·뒤 caret 규칙 밖)도 연다. 표가 들었으므로 표 문단 규칙이다.
-    expect(byText(T.mixedLead)).toMatchObject({ tableParagraph: true, structureGate: { split: 'TABLE_PARAGRAPH' } })
+    expect(byText(T.mixedLead)).toMatchObject({ tableParagraph: true })
+    expect(byText(T.mixedLead).structureGate).toEqual({ mergePrevious: 'TABLE_PARAGRAPH', mergeNext: 'TABLE_PARAGRAPH' })
     expect(byText(T.mixedLead).rangeScope).not.toBe(byText(T.mixedTail).rangeScope)
     expect(byText(T.outerCell).structure).toBe('TABLE_CELL_TEXT')
     // 셀 문단에 든 안쪽 표·그림 옆 글자
@@ -99,14 +102,14 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
     expect(objectParagraphRangeScopes(sectionPath, block(1))).toEqual([lead.rangeScope, tail.rangeScope])
   })
 
-  test('그림 문단은 글자·글자 모양·문단 모양만 열고 문단 나눔·각주·개체를 넘는 범위는 막는다', () => {
+  test('그림 문단은 글자·글자 모양·문단 모양·Enter를 열고 각주·개체를 넘는 범위는 막는다', () => {
     const lead = byText(T.imageLead)
     const tail = byText(T.imageTail)
     const capabilities = editingCapabilities(document, caret(lead.textNodeId, 2))
     expect(capabilities.text.available).toBe(true)
     expect(capabilities.characterStyle.available).toBe(true)
     expect(capabilities.paragraphStyle.available).toBe(true)
-    expect(capabilities.paragraphStructure).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
+    expect(capabilities.paragraphStructure).toEqual({ available: true })
     expect(capabilities.footnote).toEqual({ available: false, reason: 'FOOTNOTE_POSITION' })
     expect(editingCapabilities(document, range(lead.textNodeId, 1, tail.textNodeId, 1)).text)
       .toEqual({ available: false, reason: 'CROSS_STRUCTURE_SELECTION' })
@@ -146,8 +149,10 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
     expect(edited).toContain('</hp:pic><hp:t>다</hp:t>')
     const projected = await decodeViewerDocument(history.package)
     expect(projected.sections[0].blocks[1].content.map((item) => item.type)).toEqual(['text', 'image', 'text'])
-    // 문단 나눔은 2단계 일이라 막는다.
-    expect(() => planSplitParagraph(history.package, caret(byText(T.imageLead).textNodeId, 1))).toThrow(HwpxEditConflictError)
+    // 그림 앞 글자 사이 Enter(2단계 B): 그림은 뒤 문단으로 원문 그대로 옮기고 개수는 그대로다.
+    const split = planSplitParagraph(history.package, caret(byText(T.imageLead).textNodeId, 1))
+    expect(pictures(split.command.replacementFragment)).toEqual(pictures(split.command.expectedFragment))
+    expect(pictures(split.command.replacementFragment)).toHaveLength(1)
     while (history.undo()) { /* 모두 되돌린다 */ }
     expect(history.package.readEntry(sectionPath)).toEqual(original)
   })

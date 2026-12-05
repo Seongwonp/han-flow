@@ -151,6 +151,24 @@ export interface ViewerParagraph {
    * 편집 코어와 같은 규칙(`editing/paragraph_structure.ts`)으로 decoder가 채운다. 글자 입력 가능 여부와는 관계없다.
    */
   structureBlock?: ParagraphStructureBlock
+  /**
+   * `structureBlock`이 있어도 열 수 있는 문단 구조 command(2단계 B, `paragraph_structure.ts`의 `paragraphSplitAnalysis`). 개체가 든
+   * 문단의 caret `hp:t`, 빈 문단 합성 anchor, 표 앞·뒤 합성 anchor 가운데 Enter로 나눌 수 있는 것과 경계 병합 조건이다.
+   */
+  structureSplit?: ViewerParagraphStructureSplit
+}
+
+export interface ViewerParagraphStructureSplit {
+  /** Enter 분할을 받는 anchor id(`#hp:t:N`, `#hp:p:N:empty`, `#hp:p:N:table-before|after`). */
+  texts: readonly string[]
+  /** 경계 병합의 앞 문단이 될 수 있다. */
+  mergeFirst: boolean
+  /** 경계 병합의 뒤 문단이 될 수 있다. */
+  mergeSecond: boolean
+  /** 앞에 개체가 없는 첫 `hp:t` anchor(맨 앞 Backspace 병합 자리). */
+  leadingText?: string
+  /** 뒤에 개체가 없는 마지막 `hp:t` anchor(맨 끝 Delete 병합 자리). */
+  trailingText?: string
 }
 export interface ViewerLineSplit {
   part: 'head' | 'rest'

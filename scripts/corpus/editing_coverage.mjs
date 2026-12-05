@@ -591,6 +591,24 @@ export async function measureEditingCoverage(path) {
       // 표만 든 문단은 `TABLE_PARAGRAPH`, `hp:t`가 없는 빈 문단은 `EMPTY_PARAGRAPH`(빈 문단 합성 anchor가 없는 개체 문단은
       // `NO_TEXT_OBJECT`), 글자가 막힌 문단은 그 글자 사유다.
       const ordinalId = ordinal === undefined ? undefined : core.emptyParagraphAnchorId(paragraph.sectionPath, ordinal)
+      // 빈 문단·표만 든 문단의 Enter(2단계 B): 합성 caret(빈 문단 anchor, 표 뒤·앞 caret)에서 capability가 열고 코어 plan도
+      // 만들어지면 편집 가능이다. 표 문단은 표 뒤 caret을 먼저 본다.
+      const synthetic = tableCaret
+        ? ['after', 'before'].map((side) => core.tableCaretAnchorId(paragraph.sectionPath, ordinal, side)).filter((id) => tableCaretEditable.has(id))
+        : emptyEditable.has(paragraph) ? [ordinalId] : []
+      if (synthetic.length) {
+        const states = synthetic.map((id) => ({ id, capabilities: core.editingCapabilities(sectionViews.get(paragraph.sectionPath), collapsed(paragraph.sectionPath, id)) }))
+        const chosen = states.find((state) => state.capabilities.paragraphStructure.available) ?? states[0]
+        const structureReason = !chosen.capabilities.paragraphStructure.available
+          ? `capability: ${chosen.capabilities.paragraphStructure.reason}`
+          : attempt('paragraph_patch', () => core.planSplitParagraph(sourcePackage, collapsed(paragraph.sectionPath, chosen.id)))
+        if (!structureReason) metrics.paragraphStructureEditable += 1
+        else {
+          count(rejections.paragraphStructure, structureReason)
+          if (chosen.capabilities.paragraphStructure.available) metrics.paragraphStructureMismatch += 1
+        }
+        continue
+      }
       count(rejections.paragraphStructure, tableCaret
         ? 'TABLE_PARAGRAPH'
         : ownRuns.length

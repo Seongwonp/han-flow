@@ -18,6 +18,7 @@ import {
   sublistParagraphRangeScope,
   SublistStructure,
   objectParagraphGate,
+  anchorStructureGate,
   objectParagraphHasTable,
   objectParagraphRangeScopes,
   objectParagraphTexts,
@@ -1268,9 +1269,12 @@ function ParagraphBody({
     : undefined
   const objectScopes = objectTexts && sectionPath ? objectParagraphRangeScopes(sectionPath, paragraph) : undefined
   const surfaceScope = (index: number) => objectScopes ? objectScopes[index] : rangeScope!
-  const paragraphStructureUnavailable = (action: ParagraphStructureAction) => {
+  // 입력 surface(글자 run)마다 gate: 개체가 든 문단·빈 문단·표 앞뒤 caret도 capability와 같은 함수(`anchorStructureGate`)로
+  // caret `hp:t`마다 Enter를 연다(2단계 B).
+  const surfaceGate = (textNodeId: string): ParagraphStructureGate => anchorStructureGate(paragraph, structureGate, textNodeId)
+  const paragraphStructureUnavailable = (gate: ParagraphStructureGate) => (action: ParagraphStructureAction) => {
     activeEditing?.onParagraphStructureUnavailable(
-      emptyParagraph && !objectTexts ? 'EMPTY_PARAGRAPH' : action === 'split' ? structureGate.split : structureGate[action] ?? structureGate.split
+      emptyParagraph && !objectTexts && action !== 'split' ? 'EMPTY_PARAGRAPH' : action === 'split' ? gate.split : gate[action] ?? gate.split
     )
   }
   const editorHost = () => activeEditing?.editorHostRef?.current ?? paragraphRef.current
@@ -1332,6 +1336,7 @@ function ParagraphBody({
       const index = editableTexts.indexOf(item as ViewerText)
       if (index < 0) return null
       const editableText = editableTexts[index]
+      const gate = surfaceGate(editableText.sourceAnchor!.textNodeId)
       const surface = <ParagraphInputSurface
       key={`${paragraph.id}:runs${editableTexts.length}:${editableText.sourceAnchor!.textNodeId}`}
       text={editableText.text}
@@ -1370,10 +1375,10 @@ function ParagraphBody({
       onMergeParagraph={activeEditing.onMergeParagraph}
       allowMergePrevious={!objectTexts && !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true)}
       allowMergeNext={!objectTexts && !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true)}
-      mergePreviousBlocked={objectTexts ? true : !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(structureGate.mergePrevious)}
-      mergeNextBlocked={objectTexts ? true : !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(structureGate.mergeNext)}
-      allowParagraphStructure={!objectTexts && activeEditing.allowParagraphStructure && !emptyParagraph && !structureBlocked}
-      onParagraphStructureUnavailable={paragraphStructureUnavailable}
+      mergePreviousBlocked={objectTexts ? true : !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(gate.mergePrevious)}
+      mergeNextBlocked={objectTexts ? true : !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(gate.mergeNext)}
+      allowParagraphStructure={Boolean(activeEditing.allowParagraphStructure) && !gate.split}
+      onParagraphStructureUnavailable={paragraphStructureUnavailable(gate)}
       onHistory={activeEditing.onHistory}
       onBoundaryNavigate={(direction, selection) => {
         const host = editorHost()

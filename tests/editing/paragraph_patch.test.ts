@@ -454,9 +454,122 @@ describe('표 셀 문단 Enter(2단계 A1~A3): 안쪽 표·병합·여러 run �
       .toEqual(source.readEntry(sectionPath))
   })
 
-  test('개체가 든 셀 문단은 나누지 않고, 이웃 일반 문단은 개체 문단과 합치지 않는다', async () => {
+  test('수식이 든 셀 문단도 caret에서 나누고(수식은 앞 문단에 그대로), 이웃 일반 문단과 합친다(2단계 B)', async () => {
     const source = await openCellStructureSource(fixture)
-    expect(() => planSplitParagraph(source, createEditorSelection(sectionPath, anchorText(source, '식').textNodeId, 0))).toThrow()
-    expect(() => planMergeParagraph(source, createEditorSelection(sectionPath, anchorText(source, '끝').textNodeId, 0), 'previous')).toThrow()
+    const equation = '<hp:equation id="90"><hp:script>x</hp:script></hp:equation>'
+    const split = planSplitParagraph(source, createEditorSelection(sectionPath, anchorText(source, '식').textNodeId, 0))
+    expect(split.command.replacementFragment).toBe(
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${equation}<hp:t></hp:t></hp:run></hp:p>` +
+      '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>식</hp:t></hp:run></hp:p>'
+    )
+    const splitResult = applyReplaceParagraphFragmentCommand(source, split.command)
+    expect(applyReplaceParagraphFragmentCommand(splitResult.package, splitResult.inverse).package.readEntry(sectionPath))
+      .toEqual(source.readEntry(sectionPath))
+
+    const merge = planMergeParagraph(source, createEditorSelection(sectionPath, anchorText(source, '끝').textNodeId, 0), 'previous')
+    expect(merge.command.replacementFragment).toBe(
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${equation}<hp:t>식</hp:t></hp:run><hp:run charPrIDRef="0"><hp:t>끝</hp:t></hp:run></hp:p>`
+    )
+    const mergeResult = applyReplaceParagraphFragmentCommand(source, merge.command)
+    expect(applyReplaceParagraphFragmentCommand(mergeResult.package, mergeResult.inverse).package.readEntry(sectionPath))
+      .toEqual(source.readEntry(sectionPath))
+  })
+})
+
+describe('개체가 든 문단의 Enter·경계 병합(2단계 B)', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'han-flow-object-paragraph-'))
+  const fixture = createRoundTripHwpx(directory)
+  const sectionPath = 'Contents/section0.xml'
+  afterAll(() => rmSync(directory, { recursive: true, force: true }))
+
+  const equation = (id: number) => `<hp:equation id="${id}" zOrder="0"><hp:sz width="3000" height="1200"/><hp:script>a over b</hp:script></hp:equation>`
+  const picture = '<hp:pic id="77"><hp:sz width="1000" height="1000"/><hc:img binaryItemIDRef="image1"/></hp:pic>'
+  const field = (inner: string) =>
+    `<hp:ctrl><hp:fieldBegin id="5" type="HYPERLINK" name="" editable="1"/></hp:ctrl>${inner}<hp:ctrl><hp:fieldEnd beginIDRef="5"/></hp:ctrl>`
+  const paragraphs: Record<string, string> = {
+    between: `<hp:p id="60" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가</hp:t>${equation(91)}<hp:t>나다</hp:t>${equation(92)}<hp:t>라</hp:t></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="1000"/></hp:linesegarray></hp:p>`,
+    picture: `<hp:p id="61" paraPrIDRef="0"><hp:run charPrIDRef="1"><hp:t>그림 앞</hp:t></hp:run><hp:run charPrIDRef="2">${picture}</hp:run><hp:run charPrIDRef="1"><hp:t>그림 뒤</hp:t></hp:run></hp:p>`,
+    field: `<hp:p id="62" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>필드 앞</hp:t>${field('<hp:t>필드 안</hp:t>')}<hp:t>필드 뒤</hp:t></hp:run></hp:p>`,
+    stayLeft: `<hp:p id="63" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>단 앞</hp:t><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="2" sameSz="1" sameGap="0"/></hp:ctrl><hp:t>단 뒤</hp:t></hp:run></hp:p>`,
+    unknown: `<hp:p id="64" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>모름 앞</hp:t><hp:dutmal><hp:mainText>x</hp:mainText></hp:dutmal></hp:run></hp:p>`
+  }
+
+  async function open(): Promise<HwpxSourcePackage> {
+    const source = await HwpxSourcePackage.open(fixture)
+    const xml = source.readEntry(sectionPath).toString('utf8').replace('</hs:sec>', `${Object.values(paragraphs).join('')}</hs:sec>`)
+    return source.withEntry(sectionPath, Buffer.from(xml, 'utf8'))
+  }
+  const anchorOf = (source: HwpxSourcePackage, text: string) => {
+    const found = listHwpxTextAnchors(source, sectionPath).find((candidate) => candidate.text === text)
+    if (!found) throw new Error(`anchor가 없습니다: ${text}`)
+    return found
+  }
+  const roundTrip = (source: HwpxSourcePackage, command: Parameters<typeof applyReplaceParagraphFragmentCommand>[1]) => {
+    const result = applyReplaceParagraphFragmentCommand(source, command)
+    expect(applyReplaceParagraphFragmentCommand(result.package, result.inverse).package.readEntry(sectionPath))
+      .toEqual(source.readEntry(sectionPath))
+    return result
+  }
+
+  test('두 수식 사이 글자에서 나누면 앞 수식은 앞 문단, 뒤 수식은 뒤 문단에 원문 그대로 가고 caret은 다음 글자 칸이다', async () => {
+    const source = await open()
+    const anchor = anchorOf(source, '나다')
+    const plan = planSplitParagraph(source, createEditorSelection(sectionPath, anchor.textNodeId, 1))
+    expect(plan.command.expectedFragment).toBe(paragraphs.between)
+    expect(plan.command.replacementFragment).toBe(
+      `<hp:p id="60" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가</hp:t>${equation(91)}<hp:t>나</hp:t></hp:run></hp:p>` +
+      `<hp:p id="${/id="(\d+)"/.exec(plan.command.replacementFragment.split('</hp:p>')[1])![1]}" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>다</hp:t>${equation(92)}<hp:t>라</hp:t></hp:run></hp:p>`
+    )
+    expect(plan.selectionAfter.focusTextNodeId).toBe(`${sectionPath}#hp:t:${anchor.ordinal + 1}`)
+    const result = roundTrip(source, plan.command)
+    expect(listHwpxTextAnchors(result.package, sectionPath).find((candidate) => candidate.textNodeId === plan.selectionAfter.focusTextNodeId)?.text).toBe('다')
+  })
+
+  test('수식 바로 앞(글자 끝)과 바로 뒤(글자 처음)에서 나누면 수식은 각각 뒤·앞 문단으로 간다', async () => {
+    const source = await open()
+    const before = planSplitParagraph(source, createEditorSelection(sectionPath, anchorOf(source, '가').textNodeId, 1))
+    const [left] = before.command.replacementFragment.split('</hp:p>')
+    expect(left).not.toContain('hp:equation')
+    expect(before.command.replacementFragment.split('<hp:equation id="91"')).toHaveLength(2)
+    roundTrip(source, before.command)
+    const after = planSplitParagraph(source, createEditorSelection(sectionPath, anchorOf(source, '나다').textNodeId, 0))
+    expect(after.command.replacementFragment.split('</hp:p>')[0]).toContain(`${equation(91)}<hp:t></hp:t>`)
+    roundTrip(source, after.command)
+  })
+
+  test('그림 run은 통째로 뒤 문단으로 옮기고 run 서식을 지킨다', async () => {
+    const source = await open()
+    const plan = planSplitParagraph(source, createEditorSelection(sectionPath, anchorOf(source, '그림 앞').textNodeId, 2))
+    expect(plan.command.replacementFragment).toContain(`<hp:run charPrIDRef="1"><hp:t> 앞</hp:t></hp:run><hp:run charPrIDRef="2">${picture}</hp:run><hp:run charPrIDRef="1"><hp:t>그림 뒤</hp:t></hp:run></hp:p>`)
+    roundTrip(source, plan.command)
+  })
+
+  test('필드 안 caret, 구역·쪽 정의 앞 caret, 알 수 없는 개체 문단은 거부하고 필드 밖·정의 뒤 caret은 받는다', async () => {
+    const source = await open()
+    const split = (text: string, offset = 1) => () => planSplitParagraph(source, createEditorSelection(sectionPath, anchorOf(source, text).textNodeId, offset))
+    expect(split('필드 안')).toThrow('필드 안에서는')
+    expect(split('필드 앞')).not.toThrow()
+    expect(split('필드 뒤')).not.toThrow()
+    expect(split('단 앞')).toThrow('구역·쪽 설정 앞에서는')
+    expect(split('단 뒤')).not.toThrow()
+    expect(split('모름 앞')).toThrow('복합 run')
+  })
+
+  test('경계 병합은 개체 문단이 글자로 시작·끝나는 쪽에서만 받고, 구역·쪽 정의가 든 문단은 뒤 문단이 될 수 없다', async () => {
+    const source = await open()
+    const merge = (text: string, offset: number, direction: 'previous' | 'next') =>
+      () => planMergeParagraph(source, createEditorSelection(sectionPath, anchorOf(source, text).textNodeId, offset), direction)
+    // '가'는 앞에 개체가 없는 첫 글자, '라'는 뒤에 개체가 없는 마지막 글자다.
+    expect(merge('나다', 0, 'previous')).toThrow('이전 문단 병합은 문단 맨 앞에서만')
+    expect(merge('나다', 2, 'next')).toThrow('다음 문단 병합은 문단 맨 끝에서만')
+    // 그림 문단(뒤) ← 수식 문단(앞): 그림은 표가 아니므로 받는다.
+    const plan = planMergeParagraph(source, createEditorSelection(sectionPath, anchorOf(source, '라').textNodeId, 1), 'next')
+    expect(plan.command.replacementFragment).toBe(
+      `<hp:p id="60" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가</hp:t>${equation(91)}<hp:t>나다</hp:t>${equation(92)}<hp:t>라</hp:t></hp:run>` +
+      `<hp:run charPrIDRef="1"><hp:t>그림 앞</hp:t></hp:run><hp:run charPrIDRef="2">${picture}</hp:run><hp:run charPrIDRef="1"><hp:t>그림 뒤</hp:t></hp:run></hp:p>`
+    )
+    roundTrip(source, plan.command)
+    // 단 정의가 든 문단은 앞 문단과 합치지 않는다(정의가 다른 문단으로 옮겨 간다).
+    expect(merge('단 앞', 0, 'previous')).toThrow()
   })
 })

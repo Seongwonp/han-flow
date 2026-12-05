@@ -131,7 +131,7 @@ export function sliceNoteParagraph(paragraph: ViewerParagraph, from?: NoteTextPo
     const end = to && index === to.content ? to.offset : item.text.length
     if (end > start) content.push(textItem(item, item.text.slice(start, end)))
   })
-  const { marker, structureBlock: _structureBlock, ...rest } = paragraph
+  const { marker, structureBlock: _structureBlock, structureSplit: _structureSplit, ...rest } = paragraph
   return {
     ...rest,
     id: `${paragraph.id}@${from ? `${from.content}.${from.offset}` : '0'}`,

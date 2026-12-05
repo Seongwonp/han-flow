@@ -4,6 +4,7 @@ import { join } from 'path'
 import { ViewerDocument, ViewerParagraph } from '../../src/core/document/viewer_document'
 import { editingCapabilities, listEditingAnchorContexts } from '../../src/core/editing/editing_capability'
 import {
+  emptyParagraphAnchorId,
   isSyntheticCaretAnchorId,
   isTableCaretAnchorId,
   parseTableCaretAnchorId,
@@ -129,7 +130,8 @@ describe('표만 든 문단의 표 앞·뒤 글자 입력', () => {
     expect(capability.text).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: false, reason: 'TABLE_PARAGRAPH' })
     expect(capability.paragraphStyle).toEqual({ available: false, reason: 'TABLE_PARAGRAPH' })
-    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'TABLE_PARAGRAPH' })
+    // 표 앞 caret Enter는 표 문단 앞에 빈 문단을 넣는다(2단계 B).
+    expect(capability.paragraphStructure).toEqual({ available: true })
     expect(capability.cellStyle.available).toBe(false)
     // 표 셀 글자는 그대로 표 셀 context다.
     const cell = listHwpxTextAnchors(source, sectionPath).find((anchor) => anchor.text === EDIT_SCOPE_TEXTS.tableCell(0, 0))!
@@ -158,13 +160,21 @@ describe('표만 든 문단의 표 앞·뒤 글자 입력', () => {
     const paragraph = paragraphWith(projected, moved.focusTextNodeId)!
     const shape = paragraph.content.map((item) => item.type === 'text' ? (item.text || item.sourceAnchor!.textNodeId.split(':').pop()) : item.type)
     expect(shape).toEqual(side === 'before' ? ['표 설명', 'table', 'table-after'] : ['table-before', 'table', '표 설명'])
-    // 새 글자는 일반 anchor로 입력을 이어 받고 문단 모양은 바꿀 수 있지만 글자 모양·문단 나눔은 막는다.
+    // 새 글자는 일반 anchor로 입력을 이어 받고 문단 모양과 Enter(2단계 B)는 열지만 글자 모양은 막는다.
     const capability = editingCapabilities(projected, caret(moved.focusTextNodeId, 4))
     expect(capability.focus).toMatchObject({ tableParagraph: true, text: '표 설명' })
     expect(capability.focus?.tableCaret).toBeUndefined()
     expect(capability.paragraphStyle).toEqual({ available: true })
+    expect(capability.paragraphStructure).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: false, reason: 'TABLE_PARAGRAPH' })
-    expect(() => planSplitParagraph(history.package, caret(moved.focusTextNodeId, 1))).toThrow(HwpxEditConflictError)
+    // 글자 사이 Enter: 표는 쪼개지 않고 caret 쪽(앞 글자면 뒤 문단, 뒤 글자면 앞 문단)으로 원문 그대로 옮긴다.
+    const split = planSplitParagraph(history.package, caret(moved.focusTextNodeId, 1))
+    const tableSource = edited.match(/<hp:tbl id="scope-table"[\s\S]*?<\/hp:tbl>/)![0]
+    expect(split.command.replacementFragment.split(tableSource)).toHaveLength(2)
+    expect(split.command.replacementFragment).toContain(side === 'before'
+      ? '<hp:t>표</hp:t></hp:run></hp:p>'
+      : '</hp:tbl><hp:t>표</hp:t></hp:run></hp:p>')
+    expect(split.command.replacementFragment).toContain(side === 'before' ? '<hp:t> 설명</hp:t><hp:tbl id="scope-table"' : '<hp:t> 설명</hp:t></hp:run></hp:p>')
 
     const undone = history.undo()!
     expect(history.package.readEntry(sectionPath)).toEqual(original)
@@ -191,7 +201,36 @@ describe('표만 든 문단의 표 앞·뒤 글자 입력', () => {
     expect(italic.package.readEntry(sectionPath).toString('utf8')).toMatch(/<\/hp:tbl><\/hp:run><hp:run charPrIDRef="\d+"><hp:t>뒤<\/hp:t><\/hp:run>/)
   })
 
-  test('표 앞·뒤 caret은 0 위치 caret만 받고 글자·문단 모양·문단 나눔을 거부한다', async () => {
+  test.each(['before', 'after'] as const)('표 %s caret Enter는 표 문단을 바이트 그대로 두고 빈 문단 하나를 더하며 undo·redo가 bytes를 되돌린다(2단계 B)', async (side) => {
+    const source = await HwpxSourcePackage.open(createEditScopeHwpx(directory, `scope-enter-${side}.hwpx`))
+    const original = source.readEntry(sectionPath)
+    const target = tableCaretAnchorId(sectionPath, 5, side)
+    const plan = planSplitParagraph(source, caret(target))
+    const paragraph = plan.command.expectedFragment
+    expect(paragraph).toContain('<hp:tbl id="scope-table"')
+    const inserted = side === 'before'
+      ? plan.command.replacementFragment.slice(0, -paragraph.length)
+      : plan.command.replacementFragment.slice(paragraph.length)
+    expect(plan.command.replacementFragment).toBe(side === 'before' ? inserted + paragraph : paragraph + inserted)
+    // 새 문단: 문단 모양은 그대로, 새 id, 표 run 글자 모양의 빈 run 하나, 줄 배치 cache 없음.
+    expect(inserted).toMatch(/^<hp:p [^>]*><hp:run charPrIDRef="0"\/><\/hp:p>$/)
+    expect(inserted).not.toContain('hp:linesegarray')
+    expect(plan.selectionAfter).toEqual(caret(side === 'before' ? tableCaretAnchorId(sectionPath, 6, 'before') : emptyParagraphAnchorId(sectionPath, 6 + (paragraph.match(/<hp:p[ >]/g)!.length - 1))))
+    const history = new HwpxEditHistory(source)
+    history.setSelection(caret(target))
+    history.commit({ id: 'enter', baseRevision: source.revision, commands: [plan.command], selectionBefore: caret(target), selectionAfter: plan.selectionAfter, inputType: 'insertParagraph', timestamp: 1 })
+    const edited = history.package.readEntry(sectionPath).toString('utf8')
+    expect(edited.length).toBe(original.toString('utf8').length + inserted.length)
+    expect(resolveHwpxCaretAnchor(history.package, sectionPath, plan.selectionAfter.focusTextNodeId)).toBeDefined()
+    expect(history.undo()?.selection).toEqual(caret(target))
+    expect(history.package.readEntry(sectionPath)).toEqual(original)
+    history.redo()
+    expect(history.package.readEntry(sectionPath).toString('utf8')).toBe(edited)
+    history.undo()
+    expect(history.package.readEntry(sectionPath)).toEqual(original)
+  })
+
+  test('표 앞·뒤 caret은 0 위치 caret만 받고 글자·문단 모양을 거부한다', async () => {
     const source = await HwpxSourcePackage.open(createEditScopeHwpx(directory, 'scope-reject.hwpx'))
     const target = tableCaretAnchorId(sectionPath, 5, 'after')
     expect(() => applyEditTransaction(source, { ...typing(source, 'bad', target, 0, '가'), selectionBefore: caret(target, 1) }))
@@ -200,7 +239,6 @@ describe('표만 든 문단의 표 앞·뒤 글자 입력', () => {
       .toThrow(HwpxEditConflictError)
     expect(() => applyParagraphStyleCommand(source, { type: 'apply-paragraph-style', sectionPath, textNodeId: target, align: 'CENTER' }))
       .toThrow(HwpxEditConflictError)
-    expect(() => planSplitParagraph(source, caret(target))).toThrow(HwpxEditConflictError)
     // 이미 글자가 있는 쪽(표 뒤 <hp:t/>)이나 없는 문단의 합성 id는 찾지 못한다.
     expect(resolveHwpxCaretAnchor(source, sectionPath, tableCaretAnchorId(sectionPath, 8, 'after'))).toBeUndefined()
     expect(resolveHwpxCaretAnchor(source, sectionPath, tableCaretAnchorId(sectionPath, 0, 'before'))).toBeUndefined()

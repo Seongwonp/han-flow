@@ -184,7 +184,8 @@ describe('복구 기록 replay 검사', () => {
               continue // planner가 거부한 case는 기록에 남지 않는다.
             }
             if (!FORWARD_EDIT_COMMAND_TYPES.has(command.type)) continue
-            expect(() => assertReplayableTransaction(transaction(command), original)).not.toThrow()
+            // 지금 기록 형식(version 8: 개체 문단·빈 문단 나눔·병합 포함)으로 본다.
+            expect(() => assertReplayableTransaction(transaction(command), original, 8)).not.toThrow()
             passed[family] += 1
           }
         }
@@ -195,4 +196,39 @@ describe('복구 기록 replay 검사', () => {
     expect(passed.paragraph).toBeGreaterThan(20)
     expect(passed.table).toBeGreaterThan(20)
   }, 120_000)
+
+  test('개체 문단 나눔 fragment는 version 8부터 받고, 개체를 새로 들이거나 복제하면 거부한다(2단계 B)', () => {
+    const equation = '<hp:equation id="90"><hp:script>x</hp:script></hp:equation>'
+    const expectedFragment = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t>${equation}<hp:t>뒤</hp:t></hp:run></hp:p>`
+    const split = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t>${equation}<hp:t></hp:t></hp:run></hp:p>` +
+      '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>뒤</hp:t></hp:run></hp:p>'
+    const command = (replacementFragment: string): EditCommand => ({
+      type: 'replace-paragraph-fragment',
+      sectionPath: 'Contents/section0.xml',
+      textNodeId: 'Contents/section0.xml#hp:t:0',
+      expectedFragment,
+      replacementFragment
+    })
+    expect(() => assertReplayableTransaction(transaction(command(split)), undefined, 8)).not.toThrow()
+    expect(() => assertReplayableTransaction(transaction(command(split)), undefined, 7)).toThrow('복합 run')
+    // 같은 수식을 두 문단에 복제하거나 원래 없던 개체를 들이면 거부한다.
+    const duplicated = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${equation}<hp:t>앞</hp:t></hp:run></hp:p>` +
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${equation}<hp:t>뒤</hp:t></hp:run></hp:p>`
+    expect(() => assertReplayableTransaction(transaction(command(duplicated)), undefined, 8)).toThrow('없던 개체')
+    const injected = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:pic id="1"/><hp:t>앞</hp:t></hp:run></hp:p>`
+    expect(() => assertReplayableTransaction(transaction(command(injected)), undefined, 8)).toThrow('없던 개체')
+    // 개체 문단 규칙 밖 element(알 수 없는 control)는 version 8에서도 거부한다.
+    const unknown = '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:unknownThing/></hp:ctrl><hp:t>앞</hp:t></hp:run></hp:p>'
+    expect(() => assertReplayableTransaction(transaction(command(unknown)), undefined, 8)).toThrow('복구 기록의 문단 fragment를 적용할 수 없습니다')
+    // 빈 문단 Enter가 더한 글자 칸 없는 빈 문단은 받는다.
+    const emptyCommand: EditCommand = {
+      type: 'replace-paragraph-fragment',
+      sectionPath: 'Contents/section0.xml',
+      textNodeId: 'Contents/section0.xml#hp:p:3:empty',
+      expectedFragment: '<hp:p id="5" paraPrIDRef="0"><hp:run charPrIDRef="2"/></hp:p>',
+      replacementFragment: '<hp:p id="5" paraPrIDRef="0"><hp:run charPrIDRef="2"/></hp:p><hp:p id="9" paraPrIDRef="0"><hp:run charPrIDRef="2"/></hp:p>'
+    }
+    expect(() => assertReplayableTransaction(transaction(emptyCommand), undefined, 8)).not.toThrow()
+    expect(() => assertReplayableTransaction(transaction(emptyCommand), undefined, 7)).toThrow()
+  })
 })

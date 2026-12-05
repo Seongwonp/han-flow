@@ -1,6 +1,6 @@
 import type { HwpxSourcePackage } from '../parser/source_package'
 import { parseEmptyParagraphAnchorId, parseTableCaretAnchorId } from './empty_paragraph_anchor'
-import { isNoteNumberControl, paragraphStructureViolation } from './paragraph_structure'
+import { isNoteNumberControl, paragraphSplitAnalysis, paragraphStructureViolation } from './paragraph_structure'
 import { sourceParagraphStructureAccess } from './paragraph_patch'
 import { getSourceAttribute, nearestSourceAncestor, parseSourceTree, serializeSourceNode, type SourceElement, type SourceNode, type SourceTree } from './source_tree'
 import { resolveTableFragmentCommand } from './table_patch'
@@ -24,6 +24,9 @@ import type { EditCommand, EditTransaction } from './transaction'
  *   표 셀 문단(복구 기록 version 7부터 안쪽 표·병합·머리글 셀과 여러 run 문단 포함)도 같은 규칙이다. 셀 종류는 fragment 모양을
  *   바꾸지 않으므로(나눔·병합은 `hp:cellAddr`·`hp:cellSpan`·`hp:cellSz`를 건드리지 않는다) 여기서 따로 보지 않고, 대상 문단이
  *   어느 셀의 `hp:subList`에 있는지는 적용할 때 편집 코어(`locateParagraph`)가 다시 본다.
+ *   version 8부터는 수식·그림·표·제어가 든 문단과 빈 문단의 나눔·병합 fragment(2단계 B)도 받는다: 구조 규칙을 통과하지 못한 문단은
+ *   개체 문단 규칙(`paragraphSplitAnalysis`)을 통과해야 하고, run 직속 개체·control은 모두 바꾸기 전 fragment에 같은 원문으로 있던
+ *   것이어야 하며 원문별 개수가 늘지 않아야 한다(옮기기만 한다). command locator는 빈 문단·표 앞뒤 합성 anchor일 수 있다.
  * - 표 fragment 교체: 교체 fragment는 `hp:tbl` element 하나이고, 바꾸기 전 표(`expectedFragment`, 적용 때 현재 원문과 같은지
  *   확인한다)에 없던 element 이름을 들이지 않으며, 표 뼈대·단순 텍스트 셀 element가 아닌 것(그림·수식·중첩 표·제어 등)의
  *   개수를 늘리지 않는다. 표 planner는 빈 행·열·셀을 단순 텍스트 셀에서만 복제하므로 이 범위 안이다.
@@ -136,6 +139,7 @@ function assertParagraphReplacement(
   const tree = parseFragment(replacementFragment, '문단')
   const access = sourceParagraphStructureAccess(tree)
   const noteType = noteFirstParagraphNumType(sourcePackage, command)
+  let budget: Map<string, number> | undefined
   rootElements(tree, 'hp:p', '문단').forEach((paragraph, index) => {
     // 각주·미주 첫 문단의 번호 control은 그 첫 문단을 가리키는 command의 첫 문단 첫 run에서 하나만, 같은 종류이고 바꾸기 전
     // fragment에 같은 원문이 있을 때만 받는다.
@@ -147,8 +151,39 @@ function assertParagraphReplacement(
       noteType !== undefined &&
       numberControlType(tree, numbers[0]) === noteType
     const violation = paragraphStructureViolation<SourceNode>(paragraph, access, { numberRun })
-    if (violation) throw new HwpxEditConflictError(`복구 기록의 문단 fragment를 적용할 수 없습니다: ${violation.message}`)
+    if (!violation) return
+    // 개체가 든 문단·빈 문단 나눔·병합(version 8부터): 개체 문단 규칙을 통과하고, run 직속 개체·control은 모두 바꾸기 전 fragment에
+    // 같은 원문으로 있던 것이어야 하며 그 개수가 늘지 않아야 한다(옮기기만 하고 새로 들이거나 복제하지 않는다).
+    if (journalVersion < OBJECT_PARAGRAPH_JOURNAL_VERSION || paragraphSplitAnalysis<SourceNode>(paragraph, access).violation) {
+      throw new HwpxEditConflictError(`복구 기록의 문단 fragment를 적용할 수 없습니다: ${violation.message}`)
+    }
+    budget ??= runObjectSources(parseFragment(expectedFragment, '문단'))
+    for (const [source, count] of runObjectSources(tree, [paragraph])) {
+      const left = budget.get(source) ?? 0
+      if (count > left) throw new HwpxEditConflictError('복구 기록의 문단 fragment가 원래 문단에 없던 개체를 더합니다.')
+      budget.set(source, left - count)
+    }
   })
+}
+
+/** 개체가 든 문단·빈 문단 나눔·병합 fragment를 받는 기록 형식 version(2단계 B). */
+const OBJECT_PARAGRAPH_JOURNAL_VERSION = 8
+
+/** 문단 run 직속 자식 가운데 `hp:t`가 아닌 element(개체·control)의 원문별 개수. `paragraphs`가 없으면 fragment 최상위 문단 전부. */
+function runObjectSources(tree: SourceTree, paragraphs?: readonly SourceElement[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  const roots = paragraphs ?? tree.children.filter((node): node is SourceElement => node.kind === 'element' && node.name === 'hp:p')
+  for (const paragraph of roots) {
+    for (const run of paragraph.children) {
+      if (run.kind !== 'element' || run.name !== 'hp:run') continue
+      for (const item of run.children) {
+        if (item.kind !== 'element' || item.name === 'hp:t') continue
+        const source = serializeSourceNode(tree, item)
+        counts.set(source, (counts.get(source) ?? 0) + 1)
+      }
+    }
+  }
+  return counts
 }
 
 /** 번호 control(`hp:ctrl/hp:autoNum`)의 `numType`. */

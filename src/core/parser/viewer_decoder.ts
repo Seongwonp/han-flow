@@ -1,4 +1,4 @@
-import { ViewerBorder, ViewerBreakSetting, ViewerCellStyle, ViewerCharStyle, ViewerColumnLayout, ViewerContent, ViewerDiagnostic, ViewerDocument, DEFAULT_FOOTNOTE_SETTINGS, ViewerFootnoteSettings, ViewerHeaderFooter, ViewerImage, ViewerNote, ViewerObjectFlow, ViewerObjectKind, ViewerObjectPlaceholder, ViewerObjectPosition, ViewerObjectTransform, ViewerTextWrap, ViewerPageNumber, ViewerParagraph, ViewerParaStyle, ViewerLineSpacingType, ViewerSection, ViewerTable, ViewerTableCell, ViewerEquation } from '../document/viewer_document'
+import { ViewerBorder, ViewerBreakSetting, ViewerCellStyle, ViewerCharStyle, ViewerColumnLayout, ViewerContent, ViewerDiagnostic, ViewerDocument, DEFAULT_FOOTNOTE_SETTINGS, ViewerFootnoteSettings, ViewerHeaderFooter, ViewerImage, ViewerNote, ViewerObjectFlow, ViewerObjectKind, ViewerObjectPlaceholder, ViewerObjectPosition, ViewerObjectTransform, ViewerTextWrap, ViewerPageNumber, ViewerParagraph, ViewerParagraphStructureSplit, ViewerParaStyle, ViewerLineSpacingType, ViewerSection, ViewerTable, ViewerTableCell, ViewerEquation } from '../document/viewer_document'
 import { footnoteMarker } from '../document/note_number'
 import { hancomComposeDisplayText } from '../document/hancom_pua_display'
 import { parseEquationScript } from '../document/equation_script'
@@ -21,8 +21,8 @@ import {
   emptyParagraphAnchorId,
   tableCaretAnchorId
 } from '../editing/empty_paragraph_anchor'
-import { isPlainSubList, ParagraphStructureAccess, paragraphStructureViolation } from '../editing/paragraph_structure'
-import { TableCaretAccess, tableCaretTarget } from '../editing/table_caret'
+import { isPlainSubList, paragraphMergeSideAllowed, paragraphSplitAnalysis, ParagraphStructureAccess, paragraphStructureViolation } from '../editing/paragraph_structure'
+import { TableCaretAccess, TableCaretTarget, tableCaretTarget } from '../editing/table_caret'
 import { HwpxPackageIndex, HwpxReadablePackage } from './package_reader'
 import { ImageResourceBudget } from './resource_budget'
 import { MAX_HEAD_LEVEL, ParagraphNumbering, ParagraphNumberingDefinitions } from '../document/paragraph_numbering'
@@ -652,6 +652,9 @@ function decodeParagraph(
   const layoutTop = lineSegments.length ? starts[0] : undefined
   const layoutLastTop = lineSegments.length > 1 && starts[starts.length - 1] !== starts[0] ? starts[starts.length - 1] : undefined
   const structureBlock = paragraphStructureViolation(node, orderedParagraphStructureAccess, { numberRun })?.block
+  const structureSplit = structureBlock && sectionPath !== undefined
+    ? decodeStructureSplit(node, sectionPath, emptyCaret !== undefined, tableCaret)
+    : undefined
   return {
     id,
     paraStyleId: node.attributes.paraPrIDRef ?? '0',
@@ -661,7 +664,40 @@ function decodeParagraph(
     ...(layoutLastTop !== undefined ? { layoutLastTop } : {}),
     layoutHeight,
     content,
-    ...(structureBlock ? { structureBlock } : {})
+    ...(structureBlock ? { structureBlock } : {}),
+    ...(structureSplit ? { structureSplit } : {})
+  }
+}
+
+/**
+ * 구조 규칙(`structureBlock`)을 통과하지 못한 문단에서 그래도 열 수 있는 Enter 분할 anchor와 경계 병합 조건(2단계 B). 편집 코어
+ * (`paragraph_patch.ts`)와 같은 함수(`paragraphSplitAnalysis`)를 쓴다. 빈 문단 합성 anchor는 빈 문단을 그대로 두고 뒤에 빈 문단을
+ * 넣는다. 표 앞 caret은 구역·쪽 정의가 없는 표 문단에서만 앞에 빈 문단을 넣고, 표 뒤 caret은 뒤에 빈 문단을 넣는다.
+ */
+function decodeStructureSplit(
+  node: OrderedXmlNode,
+  sectionPath: string,
+  empty: boolean,
+  tableCaret: TableCaretTarget<OrderedXmlNode> | undefined
+): ViewerParagraphStructureSplit | undefined {
+  const ordinal = node.sourceParagraphOrdinal
+  if (ordinal === undefined) return undefined
+  const analysis = paragraphSplitAnalysis(node, orderedParagraphStructureAccess)
+  if (analysis.violation) return undefined
+  const textId = (text: OrderedXmlNode) => `${sectionPath}#hp:t:${text.sourceOrdinal}`
+  const texts = analysis.texts.filter((text) => !text.block).map((text) => textId(text.node))
+  if (empty) texts.push(emptyParagraphAnchorId(sectionPath, ordinal))
+  if (tableCaret?.before && !analysis.stayLeft) texts.push(tableCaretAnchorId(sectionPath, ordinal, 'before'))
+  if (tableCaret?.after) texts.push(tableCaretAnchorId(sectionPath, ordinal, 'after'))
+  const mergeFirst = paragraphMergeSideAllowed(analysis, 'first')
+  const mergeSecond = paragraphMergeSideAllowed(analysis, 'second')
+  if (!texts.length && !mergeFirst && !mergeSecond) return undefined
+  return {
+    texts,
+    mergeFirst,
+    mergeSecond,
+    ...(analysis.leadingText ? { leadingText: textId(analysis.leadingText) } : {}),
+    ...(analysis.trailingText ? { trailingText: textId(analysis.trailingText) } : {})
   }
 }
 

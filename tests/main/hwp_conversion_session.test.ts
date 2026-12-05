@@ -280,7 +280,7 @@ describe('.hwp 변환 편집 session(main)', () => {
       sourcePath: convertedPath,
       conversion: { originalPath: original, converter: '@rhwp/core', converterVersion: '0.9.1' }
     })
-    expect(RECOVERY_JOURNAL_VERSION).toBe(7)
+    expect(RECOVERY_JOURNAL_VERSION).toBe(8)
     await manager.undo(SENDER, result.sessionId)
     await manager.flushJournal(SENDER)
     expect(await readRecoveryJournalHeader(recoveryDirectory, result.sessionId)).toBeUndefined()

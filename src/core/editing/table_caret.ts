@@ -14,7 +14,8 @@
  * 4. 표보다 앞에 `hp:t`가 없으면 표 앞 caret(`before`), 표보다 뒤에 `hp:t`가 없으면 표 뒤 caret(`after`)을 연다. 이미
  *    `hp:t`가 있는 쪽은 그 `hp:t`의 일반 anchor로 편집한다(빈 `<hp:t/>`도 일반 anchor다).
  *
- * 문단 나눔·병합은 표가 든 문단이라 계속 막는다(`paragraph_structure.ts`의 `PARAGRAPH_HAS_OBJECT`).
+ * 경계 병합은 표가 든 문단이라 계속 막는다. Enter는 2단계 B부터 받는다: 표 앞·뒤 caret은 표 문단 앞·뒤에 빈 문단을 넣고(구역·쪽
+ * 정의가 든 표 문단의 표 앞은 막는다), 표 옆 글자 caret은 표를 caret 쪽 문단으로 옮겨 나눈다(`paragraph_structure.ts`의 `paragraphSplitAnalysis`).
  * 이 module은 renderer도 쓸 수 있도록 순수 함수만 둔다.
  */
 

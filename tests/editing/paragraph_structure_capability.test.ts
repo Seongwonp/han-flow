@@ -61,6 +61,12 @@ function anchorOf(paragraph: ViewerParagraph, text: string): string {
   return item.sourceAnchor.textNodeId
 }
 
+/** renderer markup의 입력 surface마다 [anchor id, Enter gate(`open`·`blocked`)]. */
+function surfaceSplits(markup: string): Array<[string, string]> {
+  return [...markup.matchAll(/<span[^>]*data-source-text-node-id="([^"]+)"[^>]*data-paragraph-split="(open|blocked)"/g)]
+    .map((match) => [match[1], match[2]])
+}
+
 const attempt = (action: () => unknown): string | undefined => {
   try {
     action()
@@ -78,7 +84,7 @@ describe('개체가 든 문단의 문단 구조 capability', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
-  test('글자 입력은 열리고 Enter·병합·여러 문단 범위는 PARAGRAPH_HAS_OBJECT로 막힌다', async () => {
+  test('개체 문단은 caret hp:t마다 Enter를 열고(2단계 B), 경계 병합은 개체가 없는 끝 글자에서만, 여러 문단 범위는 계속 막는다', async () => {
     const source = await HwpxSourcePackage.open(fixture)
     const document = await decodeViewerDocument(source)
     const equation = paragraphWith(document, INLINE_OBJECT_TEXTS.equationLead)
@@ -101,32 +107,38 @@ describe('개체가 든 문단의 문단 구조 capability', () => {
       expect(capabilities.text.available).toBe(true)
       expect(capabilities.characterStyle.available).toBe(true)
       expect(capabilities.paragraphStyle.available).toBe(true)
-      expect(capabilities.paragraphStructure).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
-      // capability가 막은 문단은 편집 코어도 거부한다(UI가 Enter를 열어 두고 코어 오류를 받는 경로가 없다).
-      expect(attempt(() => planSplitParagraph(source, caret(id, 1)))).toBe('복합 run이 있는 문단은 아직 나눌 수 없습니다.')
-
-      const typed = applyReplaceTextCommand(source, {
-        type: 'replace-text', revision: source.revision, sectionPath, textNodeId: id, from: 0, to: 0, insert: '입력'
-      })
-      const reread = await decodeViewerDocument(typed.package)
-      expect(allParagraphs(reread).flatMap((item) => item.content)).toContainEqual(
-        expect.objectContaining({ type: 'text', text: `입력${text}` })
-      )
+      expect(capabilities.paragraphStructure).toEqual({ available: true })
+      // capability가 연 Enter는 편집 코어도 받는다. 개체 원문은 앞·뒤 문단 가운데 한쪽에 그대로 들어간다.
+      const split = planSplitParagraph(source, caret(id, 1))
+      const objectSource = source.readEntry(sectionPath).toString('utf8')
+        .match(paragraph === textBox ? /<hp:rect [\s\S]*?<\/hp:rect>/ : /<hp:equation [\s\S]*?<\/hp:equation>/g)!
+      for (const object of objectSource) {
+        if (split.command.expectedFragment.includes(object)) expect(split.command.replacementFragment.split(object)).toHaveLength(2)
+      }
     }
 
-    // 개체 문단 양옆 일반 문단은 Enter는 되지만 그 문단 쪽 경계 병합은 막힌다.
+    // 개체 문단과 이웃 일반 문단의 경계 병합: 개체 문단 쪽이 글자로 끝나거나(앞 문단) 글자로 시작하면(뒤 문단) 받는다.
     const structure = topLevelParagraphStructure(document)
     const before = paragraphWith(document, INLINE_OBJECT_TEXTS.before)
     const middle = paragraphWith(document, INLINE_OBJECT_TEXTS.middle)
-    expect(structure.get(before.id)?.gate).toEqual({ mergeNext: 'PARAGRAPH_HAS_OBJECT', mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
-    expect(structure.get(middle.id)?.gate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT', mergeNext: 'PARAGRAPH_HAS_OBJECT' })
-    expect(editingCapabilities(document, caret(anchorOf(middle, INLINE_OBJECT_TEXTS.middle))).paragraphStructure.available).toBe(true)
+    expect(structure.get(before.id)?.gate).toEqual({})
+    expect(structure.get(middle.id)?.gate).toEqual({})
     const middleId = anchorOf(middle, INLINE_OBJECT_TEXTS.middle)
     expect(attempt(() => planSplitParagraph(source, caret(middleId, 2)))).toBeUndefined()
-    expect(attempt(() => planMergeParagraph(source, caret(middleId, 0), 'previous'))).toBe('복합 run이 있는 문단은 아직 나눌 수 없습니다.')
+    expect(attempt(() => planMergeParagraph(source, caret(middleId, 0), 'previous'))).toBeUndefined()
+    const contextOf = (text: string) => listEditingAnchorContexts(document).find((context) => context.text === text)!
+    // 수식 앞 글자는 맨 앞 Backspace만, 수식 뒤 글자는 맨 끝 Delete만 병합한다(수식 옆 Backspace·Delete는 수식 지우기 자리).
+    expect(contextOf(INLINE_OBJECT_TEXTS.equationLead).structureGate).toEqual({ mergeNext: 'PARAGRAPH_HAS_OBJECT' })
+    expect(contextOf(INLINE_OBJECT_TEXTS.equationTail).structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    const equationLead = anchorOf(equation, INLINE_OBJECT_TEXTS.equationLead)
+    expect(attempt(() => planMergeParagraph(source, caret(equationLead, 0), 'previous'))).toBeUndefined()
+    expect(attempt(() => planMergeParagraph(source, caret(equationLead, INLINE_OBJECT_TEXTS.equationLead.length), 'next')))
+      .toBe('다음 문단 병합은 문단 맨 끝에서만 지원합니다.')
+    // 글상자로 끝나는 문단은 맨 끝 Delete를 막는다.
+    expect(contextOf(INLINE_OBJECT_TEXTS.textBoxLead).structureGate).toEqual({ mergeNext: 'PARAGRAPH_HAS_OBJECT' })
     const cellPlain = paragraphWith(document, INLINE_OBJECT_TEXTS.cellPlain)
     const cellContext = listEditingAnchorContexts(document).find((context) => context.paragraphId === cellPlain.id)!
-    expect(cellContext.structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    expect(cellContext.structureGate).toBeUndefined()
 
     // 개체 문단을 사이에 둔 여러 문단 범위는 같은 범위 scope가 아니어서 열리지 않는다.
     const range: EditorSelection = {
@@ -174,6 +186,16 @@ describe('개체가 든 문단의 문단 구조 capability', () => {
       expect(markup).toContain(`data-editor-range-scope="${sectionPath}:paragraph:${equation.id}"`)
       // 글자 입력 surface는 그대로 둔다(수식 앞·뒤 글자 칸 2개).
       expect(markup.match(/class="viewer-editable-text"/g)).toHaveLength(2)
+      // 입력 surface마다 Enter gate가 capability와 같다(2단계 B: 수식 앞·뒤 글자 모두 Enter를 받는다).
+      expect(surfaceSplits(markup)).toEqual([
+        [anchorOf(equation, INLINE_OBJECT_TEXTS.equationLead), 'open'],
+        [anchorOf(equation, INLINE_OBJECT_TEXTS.equationTail), 'open']
+      ])
+      for (const paragraph of document.sections[0].blocks) {
+        for (const [id, state] of surfaceSplits(render(paragraph))) {
+          expect([id, state]).toEqual([id, editingCapabilities(document, caret(id)).paragraphStructure.available ? 'open' : 'blocked'])
+        }
+      }
       const middle = paragraphWith(document, INLINE_OBJECT_TEXTS.middle)
       const middleMarkup = render(middle)
       expect(middleMarkup).not.toContain('data-paragraph-structure-block')
@@ -266,20 +288,23 @@ describe('표 셀 문단 구조 capability(2단계 A1~A3)', () => {
     expect(reasonOf('보통', 1)).toEqual({ available: true })
     expect(reasonOf('앞', 1)).toEqual({ available: true })
     expect(reasonOf('뒤')).toEqual({ available: true })
-    expect(reasonOf('식')).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
+    expect(reasonOf('식')).toEqual({ available: true })
     expect(reasonOf('끝')).toEqual({ available: true })
     const empty = listEditingAnchorContexts(document).find((candidate) =>
       candidate.emptyParagraph && candidate.rangeScope.includes('table-cell'))!
-    expect(editingCapabilities(document, caret(empty.textNodeId)).paragraphStructure).toEqual({ available: false, reason: 'EMPTY_PARAGRAPH' })
-    // 빈 문단·수식 문단은 이웃 문단의 병합도 막는다.
+    // 빈 문단 Enter는 뒤에 빈 문단을 넣는다(2단계 B).
+    expect(editingCapabilities(document, caret(empty.textNodeId)).paragraphStructure).toEqual({ available: true })
+    // 빈 문단은 이웃 문단의 병합을 막고, 수식 문단은 글자로 시작·끝나면 이웃과 합친다.
     expect(context('보통').structureGate).toBeUndefined()
     expect(context('뒤').structureGate).toEqual({ mergeNext: 'EMPTY_PARAGRAPH' })
-    expect(context('끝').structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    expect(context('식').structureGate).toEqual({ mergePrevious: 'EMPTY_PARAGRAPH' })
+    expect(context('끝').structureGate).toBeUndefined()
     // 코어도 같다.
     expect(attempt(() => planSplitParagraph(source, caret(context('앞').textNodeId, 1)))).toBeUndefined()
-    expect(attempt(() => planSplitParagraph(source, caret(context('식').textNodeId)))).toBeDefined()
+    expect(attempt(() => planSplitParagraph(source, caret(context('식').textNodeId)))).toBeUndefined()
+    expect(attempt(() => planSplitParagraph(source, caret(empty.textNodeId)))).toBeUndefined()
     expect(attempt(() => planMergeParagraph(source, caret(context('보통').textNodeId, 2), 'next'))).toBeUndefined()
-    expect(attempt(() => planMergeParagraph(source, caret(context('끝').textNodeId), 'previous'))).toBeDefined()
+    expect(attempt(() => planMergeParagraph(source, caret(context('끝').textNodeId), 'previous'))).toBeUndefined()
     // 여러 run·개체 문단이 있는 셀이라 셀 모양·행열은 닫혀 있다.
     expect(editingCapabilities(document, caret(context('보통').textNodeId)).cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
   })
@@ -321,6 +346,13 @@ describe('표 셀 문단 구조 capability(2단계 A1~A3)', () => {
       ])
       // 여러 run 문단도 run마다 입력 칸을 둔다(보통, 앞, 뒤, 빈 문단, 식, 끝).
       expect(markup.match(/class="viewer-editable-text"/g)).toHaveLength(6)
+      // 입력 surface마다 Enter gate가 capability와 같다(빈 문단·수식 문단도 2단계 B부터 Enter를 받는다).
+      const splits = surfaceSplits(markup)
+      expect(splits).toHaveLength(6)
+      for (const [id, state] of splits) {
+        expect([id, state]).toEqual([id, editingCapabilities(document, caret(id)).paragraphStructure.available ? 'open' : 'blocked'])
+      }
+      expect(splits.every(([, state]) => state === 'open')).toBe(true)
       const nestedMarkup = render(nested)
       expect(nestedMarkup).not.toContain('data-paragraph-structure-block')
       expect(nestedMarkup).toContain('data-source-text-node-id')

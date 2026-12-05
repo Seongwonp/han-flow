@@ -633,6 +633,7 @@ export function ParagraphInputSurface({
       aria-label={ariaLabel}
       data-source-text-node-id={sourceAnchor.textNodeId}
       data-editor-range-scope={rangeScope}
+      data-paragraph-split={allowParagraphStructure ? 'open' : 'blocked'}
       aria-multiline="true"
       spellCheck={false}
       suppressContentEditableWarning

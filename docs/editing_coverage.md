@@ -31,7 +31,9 @@
   capability와 같은 `cellStructureBlockers`)로 나눕니다. 편집 가능한 글자 run이 없는 문단도 분모에 들므로 `TABLE_PARAGRAPH`(표만 든 문단)·
   `EMPTY_PARAGRAPH`(`hp:t` 없는 빈 문단)·`NO_TEXT_OBJECT`(`hp:t` 없이 개체만 든 문단)·`BLOCKED_BY_TEXT: …`로 셉니다. 그래서 문단 구조
   사유 합은 `paragraphs - paragraphStructureEditable`입니다. `corpus:real` 보고서는 실제 문서의 이 histogram 전체를
-  `paragraphStructureReasons`에 남깁니다.
+  `paragraphStructureReasons`에 남깁니다. 2026-12-05(2단계 B)부터 글자 run이 없는 문단도 합성 caret에서 Enter를 시험합니다:
+  빈 문단은 첫 입력을 받는 빈 문단 anchor, 표만 든 문단은 표 뒤(없으면 앞) caret에서 capability와 `planSplitParagraph`를 보고, 막히면
+  그 사유(`capability: …`·`paragraph_patch: …`)로, capability만 열면 불일치로 셉니다. 합성 caret이 없는 개체 문단은 그대로 `NO_TEXT_OBJECT`입니다.
 - **표 행·열 추가**(2026-12-05 A0): 표 구조(`tableStructureEditable`)는 행 추가와 열 추가가 모두 되어야 하고, 따로
   `tableRowEditable`·`tableColumnEditable`로도 셉니다.
 - **표 셀 편집 가능**: 셀에 직접 속한 `hp:t`가 하나 이상이고 모두 textEditable.
@@ -320,3 +322,20 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
 - **공개 corpus**: 불일치 0, 표 불일치 0, 표 구조 23/29(행 24·열 23). 편집 golden은 복합 콘텐츠 표 3종(report-toc·ext-hwpxlib-table-scores·
   ext-pyhwpx-form-fields-spanning)의 행·열 추가·삭제 표본만 바뀌었다(거부 → 적용, exact undo·redo 확인). 셀 병합 표본은 그대로 거부다.
 - 한/글에서 연 결과(경고 없음, 새 행·열 모양, 안쪽 표가 커진 바깥 셀 높이·쪽 수)는 아직 사람이 확인하지 않았다. 병합 표의 행·열(C3·C4)은 남았다.
+
+## 2026-12-05 — 개체가 든 문단·빈 문단의 Enter(2단계 B)
+
+- **바뀐 것**: 구조 규칙(`paragraphStructureViolation`)을 통과하지 못한 문단도 개체 문단 규칙(`paragraph_structure.ts`의
+  `paragraphSplitAnalysis`)을 통과하면 caret `hp:t`마다 Enter를 연다. 개체(수식·그림·도형·표·차트·OLE, `hp:ctrl` 안 각주·미주·책갈피·
+  번호)는 caret 쪽 문단으로 원문 그대로 옮기고, 필드 시작·끝 사이 caret과 구역·쪽 정의 앞 caret은 막는다. decoder가 같은 함수로
+  `ViewerParagraph.structureSplit`을 채우고 capability·renderer가 같은 `anchorStructureGate`로 입력 surface마다 gate를 정한다. 경계 병합은
+  글자 칸이 있고 표·그림이 없는 개체 문단끼리, 개체 문단 쪽이 글자로 끝나거나 시작할 때만 받는다. 빈 문단 anchor와 표 앞·뒤 caret의
+  Enter는 원래 문단을 byte 그대로 두고 빈 문단 하나를 더한다. 복구 기록은 version 8(replay 검사: 개체는 바꾸기 전 fragment에 있던 원문만,
+  개수는 늘지 않게). 측정은 글자 run이 없는 문단도 합성 caret에서 Enter를 시험한다.
+- **실제 문서 12종(rhwp 샘플 제외)**: Enter 3,402 → 3,910/4,168(81.6% → 93.8%), 불일치 0, 표 구조 154/230 그대로, 표 불일치 0,
+  글자 99.6% 그대로. `capability: PARAGRAPH_HAS_OBJECT` 350 → 14(필드 안·구역 정의 앞 caret 등), `TABLE_PARAGRAPH` 122 → 0,
+  `capability: TABLE_PARAGRAPH` 52 → 2. 남은 Enter 거부는 글자 칸도 합성 caret도 없는 개체 문단 `NO_TEXT_OBJECT` 222, 첫 입력을 받지 못하는
+  빈 문단 `EMPTY_PARAGRAPH` 8, 글자 막힘 12다.
+- **공개 corpus**: 불일치 0(문단·표·각주). 편집 golden은 개체·구역 정의가 든 문단과 빈 run·여러 글자 칸 문단의 나눔·병합 표본만 바뀌었다
+  (`paragraph` family 38종 가운데 해당 문단 표본, `sublist-structure`의 머리말 문단 2건: 거부 → 적용 또는 거부 사유 문구 변경, exact undo·redo 확인).
+- 한/글에서 연 결과(수식 번호·그림 위치·빈 문단 줄 높이, 경고 없음)와 개체 옆 IME 조합은 아직 사람이 확인하지 않았다.

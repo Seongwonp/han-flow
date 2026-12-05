@@ -14,6 +14,7 @@ import {
   parseEmptyParagraphAnchorId
 } from '../../src/core/editing/empty_paragraph_anchor'
 import { HwpxEditHistory } from '../../src/core/editing/history'
+import { planSplitParagraph } from '../../src/core/editing/paragraph_patch'
 import { planReplaceSelection } from '../../src/core/editing/range_edit'
 import { createEditorSelection, EditorSelection } from '../../src/core/editing/selection'
 import {
@@ -98,6 +99,57 @@ describe('글자 칸이 없는 빈 문단·셀 입력', () => {
     expect(isEmptyParagraphAnchorId(`${sectionPath}#hp:p:12`)).toBe(false)
   })
 
+  test('빈 문단 Enter는 빈 문단을 바이트 그대로 두고 같은 문단·글자 모양의 빈 문단을 뒤에 넣으며 undo·redo가 bytes를 되돌린다(2단계 B)', async () => {
+    const source = await HwpxSourcePackage.open(external('ext-hwpxlib-para-heads'))
+    const original = source.readEntry(sectionPath)
+    const document = await decodeViewerDocument(source)
+    const target = emptyContexts(document).find((context) => context.structure === 'TOP_LEVEL_TEXT')!
+    const paragraph = paragraphXml(original.toString('utf8'), target.textNodeId)
+    const plan = planSplitParagraph(source, caret(target.textNodeId))
+    expect(plan.command.expectedFragment).toBe(paragraph)
+    expect(plan.command.replacementFragment.startsWith(paragraph)).toBe(true)
+    const inserted = plan.command.replacementFragment.slice(paragraph.length)
+    // 새 id, 쪽·단 나누기 끔, 같은 paraPrIDRef, 원래 빈 run의 charPrIDRef, 줄 배치 cache 없음.
+    const openTag = paragraph.slice(0, paragraph.indexOf('>') + 1)
+    const id = (tag: string) => /\bid="(\d+)"/.exec(tag)?.[1]
+    expect(inserted).toMatch(/^<hp:p [^>]*><hp:run charPrIDRef="0"\/><\/hp:p>$/)
+    expect(id(inserted)).not.toBe(id(openTag))
+    expect(/paraPrIDRef="[^"]*"/.exec(inserted)?.[0]).toBe(/paraPrIDRef="[^"]*"/.exec(openTag)?.[0])
+    const ordinal = parseEmptyParagraphAnchorId(target.textNodeId)!.paragraphOrdinal
+    expect(plan.selectionAfter).toEqual(caret(emptyParagraphAnchorId(sectionPath, ordinal + 1)))
+
+    const history = new HwpxEditHistory(source)
+    history.setSelection(caret(target.textNodeId))
+    history.commit({ id: 'enter', baseRevision: source.revision, commands: [plan.command], selectionBefore: caret(target.textNodeId), selectionAfter: plan.selectionAfter, inputType: 'insertParagraph', timestamp: 1 })
+    const edited = history.package.readEntry(sectionPath).toString('utf8')
+    expect(edited).toBe(original.toString('utf8').replace(paragraph, paragraph + inserted))
+    // 새 빈 문단도 빈 문단 anchor로 입력을 받고, 다시 Enter할 수 있다.
+    const projected = await decodeViewerDocument(history.package)
+    const next = emptyContexts(projected).find((context) => context.textNodeId === plan.selectionAfter.focusTextNodeId)!
+    expect(editingCapabilities(projected, caret(next.textNodeId)).paragraphStructure).toEqual({ available: true })
+    expect(() => planSplitParagraph(history.package, caret(next.textNodeId))).not.toThrow()
+    expect(history.undo()?.selection).toEqual(caret(target.textNodeId))
+    expect(history.package.readEntry(sectionPath)).toEqual(original)
+    history.redo()
+    expect(history.package.readEntry(sectionPath).toString('utf8')).toBe(edited)
+  })
+
+  test('구역 정의만 든 빈 문단의 Enter는 새 문단에 구역 정의를 복제하지 않는다', async () => {
+    const base = await HwpxSourcePackage.open(external('ext-hwpxlib-para-heads'))
+    const xml = base.readEntry(sectionPath).toString('utf8')
+    const empty = '<hp:p id="900" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="3"><hp:secPr id="x"/></hp:run></hp:p>'
+    const source = base.withEntry(sectionPath, Buffer.from(xml.replace('</hs:sec>', `${empty}</hs:sec>`), 'utf8'))
+    const document = await decodeViewerDocument(source)
+    const target = emptyContexts(document).at(-1)!
+    expect(paragraphXml(source.readEntry(sectionPath).toString('utf8'), target.textNodeId)).toBe(empty)
+    const plan = planSplitParagraph(source, caret(target.textNodeId))
+    const inserted = plan.command.replacementFragment.slice(empty.length)
+    expect(inserted).toMatch(/^<hp:p id="\d+" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="3"\/><\/hp:p>$/)
+    expect(inserted).not.toContain('secPr')
+    const applied = applyEditTransaction(source, { id: 'enter', baseRevision: source.revision, commands: [plan.command], selectionBefore: caret(target.textNodeId), selectionAfter: plan.selectionAfter, inputType: 'insertParagraph', timestamp: 1 })
+    expect(applyEditTransaction(applied.package, applied.inverse!).package.readEntry(sectionPath)).toEqual(source.readEntry(sectionPath))
+  })
+
   test('최상위 빈 문단(<hp:run/>)에 입력하면 그 run에 hp:t를 만들고 selection을 새 anchor로 옮기며 undo·redo가 bytes를 그대로 되돌린다', async () => {
     const source = await HwpxSourcePackage.open(external('ext-hwpxlib-para-heads'))
     const original = source.readEntry(sectionPath)
@@ -108,7 +160,9 @@ describe('글자 칸이 없는 빈 문단·셀 입력', () => {
     expect(capability.text).toEqual({ available: true })
     expect(capability.paragraphStyle).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: false, reason: 'EMPTY_PARAGRAPH' })
-    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'EMPTY_PARAGRAPH' })
+    // 빈 문단 Enter는 뒤에 빈 문단을 넣는다(2단계 B). 이웃 문단과의 경계 병합은 계속 막는다.
+    expect(capability.paragraphStructure).toEqual({ available: true })
+    expect(capability.focus?.structureGate).toEqual({ mergePrevious: 'EMPTY_PARAGRAPH', mergeNext: 'EMPTY_PARAGRAPH' })
     expect(capability.focus?.rangeScope).toBe(`${sectionPath}:empty-paragraph:${target.paragraphId}`)
 
     const history = new HwpxEditHistory(source)
