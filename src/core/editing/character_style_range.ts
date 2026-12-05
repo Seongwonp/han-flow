@@ -26,7 +26,7 @@ export * from './character_style_summary'
  * - 부분 선택 분할은 뒤 `hp:t` 순번을 밀므로 command는 문서 뒤쪽 `hp:t`부터 적용한다. inverse는 반대 순서(앞쪽부터)로 쌓여
  *   실행 취소가 원래 bytes로 돌아간다.
  * - 범위는 시작 문단과 같은 부모(구역·같은 셀·같은 각주 본문 등)의 문단에 직접 든 `hp:t`만 바꾼다. 그 문단 안 표·글상자 셀 글자는
- *   `OBJECT_TEXT`, 표가 든 문단 글자는 `PARAGRAPH_HAS_OBJECT`, 입력 칸이 없거나 글자 모양 규칙(`characterStyleTargetIssue`)을
+ *   `OBJECT_TEXT`, 표가 든 문단 글자는 `PARAGRAPH_HAS_OBJECT`(capability의 `TABLE_PARAGRAPH`와 같다. 그림만 든 문단 글자는 바꾼다), 입력 칸이 없거나 글자 모양 규칙(`characterStyleTargetIssue`)을
  *   통과하지 못하는 `hp:t`는 `READ_ONLY`로 건너뛰고 요약에 센다. 각주·미주·메모 본문 글자는 범위로 보이지 않으므로 세지 않는다.
  */
 

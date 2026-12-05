@@ -17,8 +17,10 @@ import {
   reconcileEditingSelection,
   sublistParagraphRangeScope,
   SublistStructure,
-  tableParagraphRangeScope,
-  tableParagraphTexts,
+  objectParagraphGate,
+  objectParagraphHasTable,
+  objectParagraphRangeScopes,
+  objectParagraphTexts,
   topLevelParagraphStructure
 } from '../../core/editing/editing_capability'
 import { EditorSelection } from '../../core/editing/transaction'
@@ -241,7 +243,8 @@ export type TableCellEditingMode = 'structure' | 'text'
 export function tableCellEditingMode(cell: ViewerTableCell, measurable = false): TableCellEditingMode | undefined {
   if (measurable || cell.splitTop || cell.splitBottom) return undefined
   if (isEditableTableCell(cell)) return 'structure'
-  return cell.paragraphs.some((paragraph) => isEditableTextParagraph(paragraph, true)) ? 'text' : undefined
+  // 안쪽 표·그림이 든 셀 문단의 글자(개체 문단, `objectParagraphTexts`)도 글자 전용 셀로 편집한다.
+  return cell.paragraphs.some((paragraph) => isEditableTextParagraph(paragraph, true) || objectParagraphTexts(paragraph)) ? 'text' : undefined
 }
 
 export function tableCellRangeScope(tableId: string, cell: ViewerTableCell): string | undefined {
@@ -831,8 +834,8 @@ export function PageBandSpacers({ bands, bodyHeight }: { bands?: readonly PageBa
 }
 
 const TABLE_PARAGRAPH_SURFACE_LABEL = 'HWPX 표 앞뒤 글자 편집'
+const OBJECT_PARAGRAPH_SURFACE_LABEL = 'HWPX 그림 옆 글자 편집'
 const MEMO_STRUCTURE_GATE: ParagraphStructureGate = { split: 'SUBLIST_TEXT', mergePrevious: 'SUBLIST_TEXT', mergeNext: 'SUBLIST_TEXT' }
-const TABLE_PARAGRAPH_GATE: ParagraphStructureGate = { split: 'TABLE_PARAGRAPH', mergePrevious: 'TABLE_PARAGRAPH', mergeNext: 'TABLE_PARAGRAPH' }
 
 /**
  * 각주·미주·머리말·꼬리말·글상자·메모 문단의 편집 props. 글자 입력·삭제·치환(문단 하나 범위, 여러 run 허용)을 받고, 메모가 아니면
@@ -852,7 +855,7 @@ export function sublistParagraphEditing(
     allowMultipleRuns: true,
     allowParagraphRange: false,
     allowParagraphStructure: !memo,
-    allowTableParagraph: false,
+    allowObjectParagraph: false,
     rangeScope: undefined,
     rangeScopeOf: (sectionPath, paragraphId) => sublistParagraphRangeScope(sectionPath, structure, paragraphId),
     structureOf: memo ? undefined : editing.documentStructureOf,
@@ -979,8 +982,11 @@ interface ParagraphEditingProps {
   rangeScope?: string
   allowParagraphMergePrevious?: boolean
   allowParagraphMergeNext?: boolean
-  /** 표만 든 본문 문단(`table_caret.ts`)의 표 앞·뒤 글자 편집을 연다. 쪽의 구역 본문 문단에만 준다. */
-  allowTableParagraph?: boolean
+  /**
+   * 표·그림이 든 문단(개체 문단, `objectParagraphTexts`)의 글자 편집을 연다. 쪽의 구역 본문 문단과 표 셀 문단에만 준다(머리말·각주
+   * 등 subList 문단은 capability가 열지 않는다).
+   */
+  allowObjectParagraph?: boolean
   /** 문단 범위 scope를 정해 준다(각주·머리말 등 문단 하나 scope). 있으면 빈 문단에서도 이 값을 쓴다. */
   rangeScopeOf?: (sectionPath: string, paragraphId: string) => string
   /**
@@ -1228,14 +1234,16 @@ function ParagraphBody({
       css.whiteSpace = 'normal'
     }
   }
-  // 표만 든 본문 문단: 표는 셀 편집과 함께 그대로 그리고, 표 앞·뒤 글자(합성 caret 포함)만 문단 입력 surface로 받는다.
-  const tableTexts = !measurable && editing?.allowTableParagraph ? tableParagraphTexts(paragraph) : undefined
+  // 표·그림이 든 문단(개체 문단): 표는 셀 편집과 함께, 그림은 보기 그대로 그리고(입력 칸 밖이라 caret이 개체 안에 들지 않는다),
+  // 글자 run(표 앞·뒤 합성 caret 포함)마다 문단 입력 surface를 둔다. 개체를 사이에 둔 글자는 범위 scope가 다르다.
+  const objectTexts = !measurable && editing?.allowObjectParagraph ? objectParagraphTexts(paragraph) : undefined
+  const tableTexts = objectTexts && objectParagraphHasTable(paragraph) ? objectTexts : undefined
   const activeEditing =
-    !measurable && editing && (tableTexts || isEditableTextParagraph(paragraph, editing.allowMultipleRuns))
+    !measurable && editing && (objectTexts || isEditableTextParagraph(paragraph, editing.allowMultipleRuns))
       ? editing
       : undefined
   const editableTexts = activeEditing
-    ? tableTexts ?? paragraph.content.filter(
+    ? objectTexts ?? paragraph.content.filter(
         (item): item is Extract<ViewerContent, { type: 'text' }> =>
           item.type === 'text' && Boolean(item.sourceAnchor)
       )
@@ -1246,30 +1254,31 @@ function ParagraphBody({
   const emptyParagraph = Boolean(editableTexts?.some((text) => isEmptyParagraphText(text)))
   // 문단 구조 command(Enter·경계 병합·여러 문단 범위) gate는 capability와 같은 규칙(`paragraph_structure.ts`)을 쓴다.
   // 개체가 든 문단은 글자 입력은 그대로 받고 문단 나눔·병합·여러 문단 범위에서만 빠진다.
-  const structure = tableTexts ? undefined : activeEditing?.structureOf?.(paragraph.id)
-  const structureGate: ParagraphStructureGate = tableTexts ? TABLE_PARAGRAPH_GATE : activeEditing?.structureGate ?? structure?.gate ??
+  const structure = objectTexts ? undefined : activeEditing?.structureOf?.(paragraph.id)
+  const structureGate: ParagraphStructureGate = objectTexts ? objectParagraphGate(paragraph) : activeEditing?.structureGate ?? structure?.gate ??
     (paragraph.structureBlock ? { split: paragraph.structureBlock, mergePrevious: paragraph.structureBlock, mergeNext: paragraph.structureBlock } : {})
   const structureBlocked = Boolean(structureGate.split)
-  // 표 문단은 글자 run마다 scope가 따로라(표를 사이에 둔 범위를 만들지 않는다) 문단 단위 scope가 없다.
-  const rangeScope = sectionPath && activeEditing && !tableTexts
+  // 개체 문단은 개체를 사이에 둔 글자 묶음마다 scope가 따로라(개체를 넘는 범위를 만들지 않는다) 문단 단위 scope가 없다.
+  const rangeScope = sectionPath && activeEditing && !objectTexts
     ? activeEditing.rangeScopeOf?.(sectionPath, paragraph.id) ??
       (emptyParagraph ? undefined : activeEditing.rangeScope ?? structure?.rangeScope) ??
       paragraphEditorRangeScope(sectionPath, paragraph.id, Boolean(activeEditing.allowParagraphRange) && !emptyParagraph && !structureBlocked)
     : undefined
-  const surfaceScope = (index: number) => tableTexts ? tableParagraphRangeScope(sectionPath!, paragraph.id, index) : rangeScope!
+  const objectScopes = objectTexts && sectionPath ? objectParagraphRangeScopes(sectionPath, paragraph) : undefined
+  const surfaceScope = (index: number) => objectScopes ? objectScopes[index] : rangeScope!
   const paragraphStructureUnavailable = (action: ParagraphStructureAction) => {
     activeEditing?.onParagraphStructureUnavailable(
-      emptyParagraph && !tableTexts ? 'EMPTY_PARAGRAPH' : action === 'split' ? structureGate.split : structureGate[action] ?? structureGate.split
+      emptyParagraph && !objectTexts ? 'EMPTY_PARAGRAPH' : action === 'split' ? structureGate.split : structureGate[action] ?? structureGate.split
     )
   }
   const editorHost = () => activeEditing?.editorHostRef?.current ?? paragraphRef.current
   const readEditorSelection = () => {
     const host = editorHost()
     if (!activeEditing || !sectionPath || !host) return undefined
-    if (!tableTexts) return rangeScope ? readParagraphEditorSelection(host, sectionPath, rangeScope) : undefined
-    // 표 문단 안의 표 셀 surface에서 올라온 event는 셀 쪽이 처리한다. 이 문단 글자 surface의 선택만 읽는다.
+    if (!objectTexts) return rangeScope ? readParagraphEditorSelection(host, sectionPath, rangeScope) : undefined
+    // 개체 문단 안의 표 셀 surface에서 올라온 event는 셀 쪽이 처리한다. 이 문단 글자 surface의 선택만 읽는다.
     const selection = readParagraphEditorSelection(host, sectionPath)
-    const own = new Set(tableTexts.map((text) => text.sourceAnchor!.textNodeId))
+    const own = new Set(objectTexts.map((text) => text.sourceAnchor!.textNodeId))
     return selection && own.has(selection.anchorTextNodeId) && own.has(selection.focusTextNodeId) ? selection : undefined
   }
   const syncEditorSelection = (preserveModeledRange = false) => {
@@ -1312,8 +1321,11 @@ function ParagraphBody({
       if (isObjectPlaceholder(item)) {
         return <ObjectPlaceholderView key={`${paragraph.id}:object${contentIndex}`} item={item} document={document} editing={editing} />
       }
-      if (tableTexts && item.type === 'table') {
+      if (objectTexts && item.type === 'table') {
         return <TableView key={`${paragraph.id}:${item.id}`} table={item} document={document} editing={editing} />
+      }
+      if (objectTexts && item.type === 'image') {
+        return <Content key={`${paragraph.id}:image${contentIndex}`} item={item} document={document} contentIndex={contentIndex} />
       }
       const index = editableTexts.indexOf(item as ViewerText)
       if (index < 0) return null
@@ -1325,7 +1337,7 @@ function ParagraphBody({
       style={lineRule.spanLineHeight ? { ...textCss(editableText, document), lineHeight: lineRule.spanLineHeight } : textCss(editableText, document)}
       pending={activeEditing.pending}
       restoreToken={activeEditing.restoreToken}
-      ariaLabel={tableTexts ? TABLE_PARAGRAPH_SURFACE_LABEL : activeEditing.surfaceLabel}
+      ariaLabel={tableTexts ? TABLE_PARAGRAPH_SURFACE_LABEL : objectTexts ? OBJECT_PARAGRAPH_SURFACE_LABEL : activeEditing.surfaceLabel}
       rangeScope={surfaceScope(index)}
       desiredSelection={
         activeEditing.desiredSelection?.anchorTextNodeId === activeEditing.desiredSelection?.focusTextNodeId &&
@@ -1354,11 +1366,11 @@ function ParagraphBody({
       onRangeCommit={activeEditing.onRangeCommit}
       onSplitParagraph={activeEditing.onSplitParagraph}
       onMergeParagraph={activeEditing.onMergeParagraph}
-      allowMergePrevious={!tableTexts && !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true)}
-      allowMergeNext={!tableTexts && !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true)}
-      mergePreviousBlocked={tableTexts ? true : !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(structureGate.mergePrevious)}
-      mergeNextBlocked={tableTexts ? true : !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(structureGate.mergeNext)}
-      allowParagraphStructure={!tableTexts && activeEditing.allowParagraphStructure && !emptyParagraph && !structureBlocked}
+      allowMergePrevious={!objectTexts && !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true)}
+      allowMergeNext={!objectTexts && !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true)}
+      mergePreviousBlocked={objectTexts ? true : !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(structureGate.mergePrevious)}
+      mergeNextBlocked={objectTexts ? true : !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(structureGate.mergeNext)}
+      allowParagraphStructure={!objectTexts && activeEditing.allowParagraphStructure && !emptyParagraph && !structureBlocked}
       onParagraphStructureUnavailable={paragraphStructureUnavailable}
       onHistory={activeEditing.onHistory}
       onBoundaryNavigate={(direction, selection) => {
@@ -1787,13 +1799,13 @@ export function TableView({
               allowParagraphStructure: true,
               rangeScope: cellStructure?.[paragraphIndex].rangeScope ?? cellRangeScope,
               rangeScopeOf: undefined,
-              allowTableParagraph: false,
+              allowObjectParagraph: false,
               structureOf: undefined,
               structureGate: cellStructure?.[paragraphIndex].gate ?? {},
               allowParagraphMergePrevious: paragraphIndex > 0,
               allowParagraphMergeNext: paragraphIndex < cell.paragraphs.length - 1
             }
-          // 글자 전용 셀과, 안쪽 표가 든 셀 문단(문단 자체는 입력 surface가 되지 않고 안쪽 표 셀에 편집 props만 넘긴다).
+          // 글자 전용 셀과, 안쪽 표가 든 셀 문단. 표·그림이 든 셀 문단은 글자 run마다 입력 surface를 두고(개체 문단) 안쪽 표 셀에도 편집 props를 넘긴다.
           : editing && (cellMode === 'text' || (!measurable && paragraph.content.some((item) => item.type === 'table')))
             ? {
                 ...editing,
@@ -1803,7 +1815,7 @@ export function TableView({
                 allowParagraphStructure: false,
                 rangeScope: undefined,
                 rangeScopeOf: undefined,
-                allowTableParagraph: false,
+                allowObjectParagraph: true,
                 structureOf: undefined,
                 structureGate: undefined,
                 allowParagraphMergePrevious: false,
@@ -3850,7 +3862,7 @@ export default function App() {
           const index = virtualized ? visibleRange.start + localIndex : localIndex
           const decoration = decorations[index]
           const pageNumber = decoration.pageNumber ? formatPageNumber(decoration.pageNumber, decoration.pageNumberIndex) : undefined
-          const pageEditing: ParagraphEditingProps | undefined = editing && !printing ? { pending: Boolean(editingPending), restoreToken: layoutMeasurements, allowMultipleRuns: true, allowParagraphRange: true, allowParagraphStructure: true, allowTableParagraph: true, editorHostRef: editingHostRef, desiredSelection: editingSelection, onCommit: commitParagraph, onComposingChange, registerInputFlush, onSelectionChange: updateEditingSelection, onEditorSelectionChange: updateEditorSelection, onRangeCommit: commitRangeParagraph, onSplitParagraph: splitEditingParagraph, onMergeParagraph: mergeEditingParagraph, onParagraphStructureUnavailable: paragraphStructureUnavailable, structureOf, documentStructureOf: structureOf, onHistory: routeNativeHistory, tableCellSelection, onTableCellSelectionChange: updateTableCellSelection } : undefined
+          const pageEditing: ParagraphEditingProps | undefined = editing && !printing ? { pending: Boolean(editingPending), restoreToken: layoutMeasurements, allowMultipleRuns: true, allowParagraphRange: true, allowParagraphStructure: true, allowObjectParagraph: true, editorHostRef: editingHostRef, desiredSelection: editingSelection, onCommit: commitParagraph, onComposingChange, registerInputFlush, onSelectionChange: updateEditingSelection, onEditorSelectionChange: updateEditorSelection, onRangeCommit: commitRangeParagraph, onSplitParagraph: splitEditingParagraph, onMergeParagraph: mergeEditingParagraph, onParagraphStructureUnavailable: paragraphStructureUnavailable, structureOf, documentStructureOf: structureOf, onHistory: routeNativeHistory, tableCellSelection, onTableCellSelectionChange: updateTableCellSelection } : undefined
           // 쪽마다 그 구역 쪽 설정(용지 크기·여백, 맞쪽이면 짝수 쪽 여백을 바꾼 것)으로 그린다.
           const pageFrame = viewerPageFrameAt(viewerSectionPage(effectiveDocument, page.sectionIndex), index + 1)
           const pageStyles = renderStylesForPage(renderStyles!, pageFrame)

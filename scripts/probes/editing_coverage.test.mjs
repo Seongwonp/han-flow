@@ -47,14 +47,14 @@ test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정�
 
     // 머리글 셀(4자)은 text·글자·문단 모양만 편집할 수 있다: 셀 style·표 구조 대상은 아니다.
     // 표 셀 4개의 run·문단은 모두 글자·문단 모양 대상이다. 머리말·꼬리말 글자 문단 5개도 글자·문단 모양 대상이다
-    // (2026-10-20부터, 그림이 든 꼬리말 첫 문단은 읽기 전용).
+    // (2026-10-20부터, 그림이 든 꼬리말 첫 문단은 읽기 전용). 그림이 든 본문 문단 글자는 2026-12-05(S1)부터 편집할 수 있다.
     assert.deepEqual(pick(baseline), {
       textRuns: 11,
       anchored: 11,
-      textEditable: 9,
-      charStyleEditable: 9,
+      textEditable: 10,
+      charStyleEditable: 10,
       paragraphs: 12,
-      paraStyleEditable: 9,
+      paraStyleEditable: 10,
       // 표만 든 첫 문단은 hp:t가 없고, 표 앞·뒤 합성 caret이 첫 입력을 받는다(문단 모양은 글자를 넣은 뒤).
       noTextParagraphs: 1,
       noTextParagraphsEditable: 1,
@@ -66,19 +66,17 @@ test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정�
       tableCaretAnchors: 2,
       tableCaretEditable: 2,
       characters: 52,
-      editableCharacters: 40
+      editableCharacters: 47
     })
     assert.deepEqual(baseline.byContainer.headerFooter, { textRuns: 6, textEditable: 5 })
     assert.deepEqual(baseline.rejectionReasons.text, {
-      NOT_LISTED_HEADER_FOOTER_PARAGRAPH_HAS_IMAGE: 1,
-      NOT_LISTED_PARAGRAPH_HAS_IMAGE: 1
+      NOT_LISTED_HEADER_FOOTER_PARAGRAPH_HAS_IMAGE: 1
     })
     assert.deepEqual(baseline.rejectionReasons.charStyle, {})
     assert.equal(baseline.rejectionReasons.paraStyle['capability: TABLE_PARAGRAPH'], 1)
     assert.deepEqual(baseline.rejectionReasons.tableCaret, {})
     assert.deepEqual(baseline.nonEditableCharactersByReason, {
-      NOT_LISTED_HEADER_FOOTER_PARAGRAPH_HAS_IMAGE: 5,
-      NOT_LISTED_PARAGRAPH_HAS_IMAGE: 7
+      NOT_LISTED_HEADER_FOOTER_PARAGRAPH_HAS_IMAGE: 5
     })
 
     assert.deepEqual(pick(list), {
@@ -104,7 +102,7 @@ test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정�
 
     const total = aggregateCoverage([baseline, list])
     assert.equal(total.textRuns, 16)
-    assert.equal(total.ratios.characterWeighted, Math.round((72 / 84) * 10000) / 10000)
+    assert.equal(total.ratios.characterWeighted, Math.round((79 / 84) * 10000) / 10000)
 
     const serialized = JSON.stringify({ baseline, list, total })
     const texts = [...sectionTexts(baselinePath), ...sectionTexts(listPath)]

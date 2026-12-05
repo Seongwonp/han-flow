@@ -13,7 +13,7 @@ import { EditorSelection } from './selection'
 import { isSurrogateBoundarySafe } from './xml_scan'
 
 /**
- * - `TOP_LEVEL_TEXT`: 구역 본문 문단(표만 든 문단의 표 앞·뒤 글자 포함)
+ * - `TOP_LEVEL_TEXT`: 구역 본문 문단(표·그림이 든 문단의 글자와 표 앞·뒤 합성 caret 포함, `objectParagraphTexts`)
  * - `TABLE_CELL_TEXT`: 표 셀 문단. 최상위 표의 셀과 셀 안에 다시 든 표(안쪽 표, 깊이 무관)의 셀. 안쪽 표 셀은 글자 입력·삭제·치환과
  *   글자·문단 모양만 허용한다(`cellStructureEditable` false, 범위는 문단 하나)
  * - `NOTE_TEXT`: 쪽 아래 각주와 구역 끝 미주 목록의 본문 문단
@@ -39,7 +39,7 @@ export type EditingCapabilityReason =
   | 'PARAGRAPH_HAS_OBJECT'
   /** 문단 run 구조(빈 run, run 하나에 글자 칸 여러 개 등)가 문단 나눔·병합·여러 문단 범위 규칙을 벗어난다. */
   | 'PARAGRAPH_COMPLEX_RUN'
-  /** 표가 든 본문 문단의 표 앞·뒤 글자. 글자 입력·삭제만 하고 글자 모양·문단 나눔은 막는다(표 앞·뒤 caret은 문단 모양도 막는다). */
+  /** 표가 든 문단(본문·표 셀)의 글자. 글자 입력·삭제만 하고 글자 모양·문단 나눔은 막는다(표 앞·뒤 caret은 문단 모양도 막는다). */
   | 'TABLE_PARAGRAPH'
   /** 메모 본문 문단. 글자 입력·삭제·치환과 글자·문단 모양만 한다(문단 나눔·병합은 막는다). */
   | 'SUBLIST_TEXT'
@@ -75,8 +75,10 @@ export interface EditingAnchorContext {
    * `hp:t`를 만든 뒤에는 일반 anchor로 바뀐다.
    */
   emptyParagraph?: boolean
-  /** 표가 든 본문 문단(`table_caret.ts`)의 글자 anchor이면 true. */
+  /** 표가 든 문단(본문의 `table_caret.ts` 문단, 안쪽 표가 든 표 셀 문단 포함)의 글자 anchor이면 true. */
   tableParagraph?: boolean
+  /** 표 없이 그림이 든 문단의 글자 anchor이면 true(글자 입력·삭제·글자·문단 모양만, 문단 나눔·병합·각주는 막는다). */
+  objectParagraph?: boolean
   /** 쪽 아래 각주 본문 문단이면 그 각주 경로(`${sectionPath}#hp:footNote:K`). 각주 지우기 대상이다. */
   footnotePath?: string
   /** 구역 끝 미주 본문 문단이면 그 미주 경로(`${sectionPath}#hp:endNote:K`). 미주 지우기 대상이다. */
@@ -134,21 +136,80 @@ function editableTexts(paragraph: ViewerParagraph): ViewerText[] | undefined {
 }
 
 /**
- * 표가 든 본문 문단의 글자 run. 자리 표시를 뺀 content가 표 하나와 source anchor가 있는 글자(표 앞·뒤 합성 caret 포함)뿐이어야
- * 한다. 표 셀은 따로(`tableContexts`) 다룬다. 아니면 undefined.
+ * 표·그림이 든 문단(개체 문단)의 글자 run. 본문 문단과 표 셀 문단(깊이 무관)에서 쓴다. 자리 표시를 뺀 content가 표·그림 하나
+ * 이상과 source anchor가 있는 글자(표 앞·뒤 합성 caret 포함)뿐이어야 한다. 아니면 undefined.
+ *
+ * 개체 자체는 입력 칸이 아니고 바이트 그대로 남는다. 글자 run마다 입력 칸을 두고(여러 run 문단과 같은 방식), 개체를 사이에 둔
+ * 글자끼리는 범위 scope를 나눠(`objectParagraphRangeScopes`) caret·범위가 개체 안이나 개체를 넘어가지 않게 한다. 문단 나눔·병합은
+ * 2단계 일이라 막는다(표가 들면 `TABLE_PARAGRAPH`, 그림만 들면 `PARAGRAPH_HAS_OBJECT`).
  */
-export function tableParagraphTexts(paragraph: ViewerParagraph): ViewerText[] | undefined {
-  const content = paragraph.content.filter((item) => !isObjectPlaceholder(item))
-  const tables = content.filter((item) => item.type === 'table')
-  if (tables.length !== 1) return undefined
-  const texts = content.filter((item) => item.type !== 'table')
-  if (!texts.length || !texts.every((item) => item.type === 'text' && Boolean(item.sourceAnchor))) return undefined
-  return texts as ViewerText[]
+export function objectParagraphTexts(paragraph: ViewerParagraph): ViewerText[] | undefined {
+  let objects = 0
+  const texts: ViewerText[] = []
+  for (const item of paragraph.content) {
+    if (isObjectPlaceholder(item)) continue
+    if (item.type === 'table' || item.type === 'image') objects += 1
+    else if (item.type === 'text' && item.sourceAnchor) texts.push(item)
+    else return undefined
+  }
+  return objects && texts.length ? texts : undefined
 }
 
-/** 표가 든 본문 문단의 글자 run마다 따로 쓰는 범위 scope. 표를 사이에 둔 앞·뒤 글자를 한 범위로 묶지 않는다. */
-export function tableParagraphRangeScope(sectionPath: string, paragraphId: string, index: number): string {
-  return `${sectionPath}:table-paragraph:${paragraphId}:${index}`
+/** 개체 문단에 표가 들었는지(글자 모양·표 앞·뒤 caret 규칙이 다르다). */
+export function objectParagraphHasTable(paragraph: ViewerParagraph): boolean {
+  return paragraph.content.some((item) => item.type === 'table')
+}
+
+/** 개체 문단 글자 run 범위 scope. `segment`는 개체(표·그림)를 사이에 두고 나뉜 글자 묶음 순번이다. */
+export function objectParagraphRangeScope(sectionPath: string, paragraphId: string, segment: number): string {
+  return `${sectionPath}:object-paragraph:${paragraphId}:${segment}`
+}
+
+/**
+ * 개체 문단 글자 run마다(`objectParagraphTexts` 순서) 범위 scope. 표·그림을 사이에 두지 않은 이웃 글자는 같은 scope라 여러 run
+ * 범위를 쓸 수 있고, 개체를 넘는 범위는 만들지 않는다. capability와 renderer가 같은 함수로 같은 값을 얻는다.
+ */
+export function objectParagraphRangeScopes(sectionPath: string, paragraph: ViewerParagraph): string[] {
+  const scopes: string[] = []
+  let segment = 0
+  let objectSeen = false
+  for (const item of paragraph.content) {
+    if (item.type === 'table' || item.type === 'image') {
+      objectSeen = true
+      continue
+    }
+    if (item.type !== 'text' || !item.sourceAnchor) continue
+    if (objectSeen && scopes.length) segment += 1
+    objectSeen = false
+    scopes.push(objectParagraphRangeScope(sectionPath, paragraph.id, segment))
+  }
+  return scopes
+}
+
+/** 개체 문단의 문단 구조 gate(문단 나눔·병합을 모두 막는다). */
+export function objectParagraphGate(paragraph: ViewerParagraph): ParagraphStructureGate {
+  const reason: EditingCapabilityReason = objectParagraphHasTable(paragraph) ? 'TABLE_PARAGRAPH' : 'PARAGRAPH_HAS_OBJECT'
+  return { split: reason, mergePrevious: reason, mergeNext: reason }
+}
+
+/** 개체 문단 글자 anchor context. 표가 들면 `tableParagraph`, 그림만 들면 `objectParagraph`를 붙인다. */
+function objectParagraphContexts(
+  paragraph: ViewerParagraph,
+  texts: readonly ViewerText[],
+  sectionPath: string,
+  structure: EditingStructure,
+  cell?: { cellStyleId?: string; cellStructureEditable: boolean }
+): EditingAnchorContext[] {
+  const scopes = objectParagraphRangeScopes(sectionPath, paragraph)
+  const gate = objectParagraphGate(paragraph)
+  const table = objectParagraphHasTable(paragraph)
+  return texts.flatMap((text, index) =>
+    paragraphContexts(paragraph, [text], structure, scopes[index], cell, gate).map((context) => ({
+      ...context,
+      ...(table ? { tableParagraph: true } : { objectParagraph: true }),
+      ...(isTableCaretAnchorId(context.textNodeId) ? { tableCaret: true } : {})
+    }))
+  )
 }
 
 const SUBLIST_SCOPE_NAMES: Readonly<Record<SublistStructure, string>> = {
@@ -353,7 +414,14 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
     return cell.paragraphs.flatMap((paragraph, index) => {
       const texts = paragraphTexts[index]
       const inner = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath, true) : [])
-      if (!texts) return inner
+      if (!texts) {
+        // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 구조 편집이 안 되는 셀(`cellStructureEditable` false)이다.
+        const objectTexts = objectParagraphTexts(paragraph)
+        const own = objectTexts
+          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable })
+          : []
+        return [...own, ...inner]
+      }
       // 구조 편집이 안 되는 셀은 문단 사이 치환(문단 fragment patch)이 거부되므로 선택 범위를 문단 하나로 묶는다.
       const rangeScope = structure?.[index].rangeScope ?? paragraphScope(paragraph)
       return [...paragraphContexts(paragraph, texts, 'TABLE_CELL_TEXT', rangeScope, {
@@ -498,24 +566,11 @@ function sectionAnchorContexts(section: ViewerSection): readonly EditingAnchorCo
     const structure = topLevelStructure(section.blocks, blockTexts, sectionPath)
     result = section.blocks.flatMap((paragraph, index) => {
       const texts = blockTexts[index]
-      const tableTexts = texts ? undefined : tableParagraphTexts(paragraph)
+      const objectTexts = texts ? undefined : objectParagraphTexts(paragraph)
       const topLevel = texts
         ? paragraphContexts(paragraph, texts, 'TOP_LEVEL_TEXT', structure[index].rangeScope, undefined, structure[index].gate)
-        : tableTexts
-          ? tableTexts.flatMap((text, textIndex) =>
-              paragraphContexts(
-                paragraph,
-                [text],
-                'TOP_LEVEL_TEXT',
-                tableParagraphRangeScope(sectionPath, paragraph.id, textIndex),
-                undefined,
-                { split: 'TABLE_PARAGRAPH', mergePrevious: 'TABLE_PARAGRAPH', mergeNext: 'TABLE_PARAGRAPH' }
-              ).map((context) => ({
-                ...context,
-                tableParagraph: true,
-                ...(isTableCaretAnchorId(context.textNodeId) ? { tableCaret: true } : {})
-              }))
-            )
+        : objectTexts
+          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TOP_LEVEL_TEXT')
           : []
       const tables = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath) : [])
       return [...topLevel, ...tables]
@@ -650,6 +705,7 @@ export function editingCapabilities(
   const sublist = anchor.structure === 'NOTE_TEXT' || anchor.structure === 'HEADER_FOOTER_TEXT' || anchor.structure === 'TEXT_BOX_TEXT'
   const tableParagraph = anchor.tableParagraph === true || focus.tableParagraph === true
   const tableCaret = anchor.tableCaret === true || focus.tableCaret === true
+  const objectParagraph = anchor.objectParagraph === true || focus.objectParagraph === true
   const structuralCell = tableCell && anchor.cellStructureEditable === true && focus.cellStructureEditable === true
   const sameRun = anchor.textNodeId === focus.textNodeId
   const sameParagraph = anchor.paragraphId === focus.paragraphId
@@ -657,7 +713,8 @@ export function editingCapabilities(
   // 글자·문단 모양은 본문, 표 셀(병합·머리글 셀 포함), 각주·미주·머리말·꼬리말·글상자 문단 모두 같은 run·문단 조건만 본다.
   // 셀 안에 다시 든 표(안쪽 표)의 셀도 같다(모양 patch가 표 셀 문단을 깊이와 상관없이 받는다).
   // 빈 문단은 글자 run이 아직 없으므로 첫 입력 전에는 문단 모양만 연다. 메모 본문은 글자와 글자·문단 모양만,
-  // 표가 든 본문 문단은 글자와(표 앞·뒤 caret이 아니면) 문단 모양만 연다.
+  // 표가 든 문단은 글자와(표 앞·뒤 caret이 아니면) 문단 모양만 연다. 그림만 든 문단은 글자·글자 모양·문단 모양을 연다(글자 모양은
+  // 그림이 든 run을 그림 쪽과 글자 쪽으로 나눈다, `style_patch.ts`의 `splitAroundSiblings`).
   const characterStyle = (): EditingCapabilityState => {
     if (!topLevel && !tableCell && !sublist && !memo) return unavailable('TABLE_CELL_STRUCTURE')
     if (tableParagraph) return unavailable('TABLE_PARAGRAPH')
@@ -673,6 +730,7 @@ export function editingCapabilities(
   const paragraphStructure = (): EditingCapabilityState => {
     if (memo) return unavailable('SUBLIST_TEXT')
     if (tableParagraph) return unavailable('TABLE_PARAGRAPH')
+    if (objectParagraph) return unavailable('PARAGRAPH_HAS_OBJECT')
     if (emptyParagraph) return unavailable('EMPTY_PARAGRAPH')
     if (!topLevel && !structuralCell && !sublist) return unavailable('TABLE_CELL_STRUCTURE')
     if (focus.structureGate?.split) return unavailable(focus.structureGate.split)
@@ -683,7 +741,7 @@ export function editingCapabilities(
   const note = (): EditingCapabilityState => {
     if (focus.noteBlock) return unavailable(focus.noteBlock)
     if (!topLevel && !tableCell && anchor.structure !== 'TEXT_BOX_TEXT') return unavailable('FOOTNOTE_POSITION')
-    return sameRun && selection.anchorOffset === selection.focusOffset && !tableParagraph && !emptyParagraph
+    return sameRun && selection.anchorOffset === selection.focusOffset && !tableParagraph && !objectParagraph && !emptyParagraph
       ? { available: true }
       : unavailable('FOOTNOTE_POSITION')
   }

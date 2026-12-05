@@ -1292,3 +1292,56 @@ export function createShapeHwpx(directory: string, fileName = 'han-flow-shapes.h
   zip.writeZip(path)
   return path
 }
+
+/**
+ * 표·그림이 든 문단(개체 문단)의 글자 편집 검증용 합성 문서(직접 작성, 개인정보 없음, 장기 계획 1단계 S1). A4 한 쪽.
+ * - 그림 앞·뒤 글자가 그림과 같은 run에 든 문단(한/글 저장 모양)
+ * - 그림 뒤 빈 `<hp:t/>`만 든 문단
+ * - 글자 run 둘(같은 묶음) 뒤에 그림이 있는 문단
+ * - 표와 그림이 함께 든 문단(표 둘 이상·표+그림은 표 앞·뒤 caret 규칙 밖)
+ * - 셀 문단에 글자·안쪽 표·글자가 든 셀과 글자·그림이 든 셀
+ */
+export const OBJECT_PARAGRAPH_TEXTS = {
+  title: '개체 문단 시험 문서',
+  imageLead: '그림 앞 글자',
+  imageTail: '그림 뒤 글자',
+  runFirst: '첫 run ',
+  runSecond: '둘째 run',
+  mixedLead: '표와 그림 앞',
+  mixedTail: '표와 그림 뒤',
+  outerCell: '바깥 셀',
+  cellLead: '셀 표 앞',
+  cellTail: '셀 표 뒤',
+  innerCell: '안쪽 셀',
+  cellImageLead: '셀 그림 앞'
+} as const
+
+const objectPicture = (id: number) =>
+  `<hp:pic id="${id}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0"><hp:curSz width="2000" height="1000"/><hp:sz width="2000" widthRelTo="ABSOLUTE" height="1000" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hc:img binaryItemIDRef="image1" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/></hp:pic>`
+const objectCell = (column: number, body: string, width = 15000) =>
+  `<hp:tc borderFillIDRef="1" header="0"><hp:cellAddr colAddr="${column}" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="${width}" height="2000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/><hp:subList vertAlign="TOP">${body}</hp:subList></hp:tc>`
+const objectTable = (id: string, cells: string, columns: number, width = 30000) =>
+  `<hp:tbl id="${id}" rowCnt="1" colCnt="${columns}" pageBreak="CELL" repeatHeader="0"><hp:sz width="${width}" height="2000"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:tr>${cells}</hp:tr></hp:tbl>`
+const objectParagraphXml = (runs: string, top: number, height = 1000) =>
+  `<hp:p paraPrIDRef="0">${runs}<hp:linesegarray><hp:lineseg vertpos="${top}" vertsize="${height}"/></hp:linesegarray></hp:p>`
+const innerObjectTable = objectTable('inner-object-table', objectCell(0, `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.innerCell}</hp:t></hp:run></hp:p>`, 8000), 1, 8000)
+const objectParagraphSection = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${a4SecPr}</hp:run><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.title}</hp:t></hp:run>`, 0)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.imageLead}</hp:t>${objectPicture(8001)}<hp:t>${OBJECT_PARAGRAPH_TEXTS.imageTail}</hp:t></hp:run>`, 1600)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectPicture(8002)}<hp:t/></hp:run>`, 3200)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.runFirst}</hp:t></hp:run><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.runSecond}</hp:t>${objectPicture(8003)}</hp:run>`, 4800)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.mixedLead}</hp:t>${objectTable('mixed-object-table', objectCell(0, `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.outerCell}</hp:t></hp:run></hp:p>`), 1, 15000)}${objectPicture(8004)}<hp:t>${OBJECT_PARAGRAPH_TEXTS.mixedTail}</hp:t></hp:run>`, 6400, 2000)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectTable('cell-object-table', objectCell(0, `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.cellLead}</hp:t>${innerObjectTable}<hp:t>${OBJECT_PARAGRAPH_TEXTS.cellTail}</hp:t></hp:run></hp:p>`) + objectCell(1, `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${OBJECT_PARAGRAPH_TEXTS.cellImageLead}</hp:t>${objectPicture(8005)}</hp:run></hp:p>`), 2)}</hp:run>`, 8800, 2000)}
+</hs:sec>`
+
+export function createObjectParagraphHwpx(directory: string, fileName = 'han-flow-object-paragraph.hwpx'): string {
+  const path = join(directory, fileName)
+  const zip = new AdmZip(undefined, { noSort: true })
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(objectParagraphSection))
+  zip.addFile('BinData/image1.png', transparentPng)
+  zip.writeZip(path)
+  return path
+}
