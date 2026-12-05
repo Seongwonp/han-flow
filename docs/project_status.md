@@ -132,7 +132,7 @@ Jest·probe·`verify:matrix`는 2026-12-02 main(`07adaf4`)의 Linux CI 값이고
 | Jest (`npm test`) | 114 suites passed·7 skipped, 1,509 passed·16 skipped |
 | parser·검증 script probe (`npm run test:probe`) | 67 passed |
 | `verify:matrix` (Linux 패키지 앱, xvfb) | 통과 |
-| 실제 문서 편집 가능 비율 (`npm run corpus:real -- measure`, 비공개 `.hwp` 12종의 rhwp 변환본) | text 편집 99.6%(6,751/6,780)·글자 가중 99.8%(2026-12-05, S1 뒤. 2026-12-01 97.8%·99.0%), 글자 모양 96.5%·문단 모양 90.4%·Enter 56.7%·표 구조 41/230(2026-12-01), capability·코어 불일치 0. 남은 text 거부 29 run은 `NESTED_TABLE` 15·`DECODER_SKIPS_HEADER_FOOTER` 8·기타 6. 문서 본문은 기록하지 않음([기준선](rhwp_baseline_2026-12.md)) |
+| 실제 문서 편집 가능 비율 (`npm run corpus:real -- measure`, 비공개 `.hwp` 12종의 rhwp 변환본) | text 편집 99.6%(6,751/6,780)·글자 가중 99.8%(2026-12-05, S1 뒤. 2026-12-01 97.8%·99.0%), 글자 모양 96.5%·문단 모양 90.4%(2026-12-01), Enter(문단 구조) 93.8%·표 구조(행·열 넣기·지우기) 154/230 = 67.0%(2026-12-05, 2단계 A·B·C1·C2 뒤. 2026-12-01 56.7%·41/230), capability·코어 불일치 0. 남은 text 거부 29 run은 `NESTED_TABLE` 15·`DECODER_SKIPS_HEADER_FOOTER` 8·기타 6. 문서 본문은 기록하지 않음([기준선](rhwp_baseline_2026-12.md)) |
 | `.hwp` 변환 편집 흐름 (`npm run corpus:real -- flow`, 2026-12-03) | 실제 문서 12종 변환 → 한 글자 편집 → 저장 → 다시 열기 12/12, 바뀐 entry는 편집한 section 하나 |
 | 찾아 바꾸기 (`node scripts/corpus/real_corpus.mjs replace --exclude-kind rhwp샘플`, 2026-12-05) | 실제 문서 12종 모두 찾음 = 바꿈 + 건너뜀(294 = 279 + 15, 건너뜀 `PARAGRAPH_HAS_OBJECT` 14·`MULTI_RUN` 1), 실행 취소 한 번에 원래 bytes, 저장본 `corpus:lossless`에서 바꾼 문단 밖 변화 0 |
 | 입력 지연 (`npm run benchmark:edit-latency`, large-progressive, 2026-12-05) | input→DOM p50 29.5ms·p95 42.8ms(장기 계획 0단계 57·120ms) |
@@ -207,14 +207,14 @@ A4 세로 fixture(`59528 × 84189 HWPUNIT`, 사방 20mm 여백)를 사용합니�
 | Sprint 6 — macOS 공개 배포 | macOS 하드웨어 대기 | macOS 13+ 실행, arm64 서명·공증·설치 |
 | V4 — 사용자 배포 | 준비 중 | Sprint 5·6·7 |
 | 장기 계획 0단계 — 재는 틀과 기준선 | 기준선 완료(2026-12-02) | 실제 문서 corpus·무손실 비교·한/글 왕복·rhwp 나란히 비교, G0 판단. 실제 문서 30종 확보는 소유자 몫 |
-| 장기 계획 1단계 — `.hwp` 변환 편집 | AI 작업 완료(2026-12-05)·사람 확인과 CI 대기 | 핵심 흐름(변환·점검·편집·복구·화면·E2E), 그림·표가 든 문단 글자·찾아 바꾸기·여러 run 글자 모양 완료. 한/글 열기·실제 IME·공개 `.hwp` fixture·설치본 사용은 소유자 몫. 완료 기준 대조는 [기준선](rhwp_baseline_2026-12.md) "1단계 완료 기준 대조" |
-| 장기 계획 2단계 — 구조 편집(Enter·표) | 다음 | 표 셀 Enter·표 구조 편집. 순서는 [다음 작업](next_steps.md) 0절 |
+| 장기 계획 1단계 — `.hwp` 변환 편집 | 완료(2026-12-05, 사람 확인 셋 제외) | 핵심 흐름(변환·점검·편집·복구·화면·E2E), 그림·표가 든 문단 글자·찾아 바꾸기·여러 run 글자 모양 완료. 한/글 2020 열기 12/12, CI Linux·Windows 초록. 실제 IME·공개 `.hwp` fixture·설치본 사용은 소유자 몫. 완료 기준 대조는 [기준선](rhwp_baseline_2026-12.md) "1단계 완료 기준 대조" |
+| 장기 계획 2단계 — 구조 편집(Enter·표) | 진행 중 | 실제 문서 12종 Enter 56.7% → 93.8%(목표 90% 달성), 표 구조 41/230 → 154/230 = 67.0%(목표 70%), 불일치 0. 남은 것과 순서는 [다음 작업](next_steps.md) 0절 |
 
 단일 완료율은 범위와 검증 수준을 숨길 수 있어 공개 완료 판정으로 사용하지 않습니다.
 기능은 코드, 공개 fixture, 실제 문서, 한/글 왕복과 OS별 검증을 순서대로 통과해야 완료입니다.
 
-2026-12-01부터는 [rhwp를 넘어서는 장기 계획](long_term_plan_beyond_rhwp.md)의 단계로 진행합니다. 1단계의 AI 작업은
-2026-12-05에 끝났고(완료 기준 대조는 [기준선](rhwp_baseline_2026-12.md) "1단계 완료 기준 대조"), 다음 구현은 2단계(표 셀 Enter·표 구조)입니다.
+2026-12-01부터는 [rhwp를 넘어서는 장기 계획](long_term_plan_beyond_rhwp.md)의 단계로 진행합니다. 1단계는
+2026-12-05에 사람 확인 셋을 빼고 끝났고(완료 기준 대조는 [기준선](rhwp_baseline_2026-12.md) "1단계 완료 기준 대조"), 지금은 2단계(Enter·표 구조)를 하고 있습니다.
 순서는 [다음 작업](next_steps.md) 0절에 있습니다.
 
 V3에서는 과거 `contentEditable` prototype을 완성된 기능으로 간주하지 않습니다. 모든 HWPX ZIP
