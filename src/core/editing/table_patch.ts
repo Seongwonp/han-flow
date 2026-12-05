@@ -16,6 +16,7 @@ import {
   applySourceEdits,
   findDescendantSourceElements,
   findFirstSourceElement,
+  findSourceElements,
   getSourceAttribute,
   nearestSourceAncestor,
   parseSourceFragment,
@@ -462,20 +463,85 @@ function cloneEmptyCellContent(tree: SourceTree, source: SourceElement): SourceE
   return cell
 }
 
-/** 선택 행을 복제한 빈 행: 셀마다 빈 셀 복제, 셀 주소 `rowAddr`, 새 문단 ID. */
-function cloneEmptyRow(context: TableContext, newRowIndex: number): SourceElement {
+/** 글자만 든 문단(run 안에 `hp:t`뿐)인지. 개체·제어·안쪽 표가 든 문단의 줄 높이는 빈 문단 높이로 쓸 수 없다. */
+function isTextOnlyParagraph(paragraph: SourceElement): boolean {
+  return children(paragraph, 'hp:run').every((run) => run.children.every(
+    (node) => node.kind !== 'element' || node.name === 'hp:t'
+  ))
+}
+
+/** 빈 줄 높이를 원래 셀에서 찾지 못했을 때 쓰는 줄 높이(10pt 글자, HWPUNIT). 한/글·Han-Flow 모두 내용이 길면 셀을 늘린다. */
+const FALLBACK_LINE_HEIGHT = 1000
+
+/** 구역 첫 쪽 모양(`hp:pagePr`)의 본문 높이(용지 높이 - 위·아래·머리말·꼬리말 여백). 모르면 undefined. */
+function pageBodyHeight(tree: SourceTree): number | undefined {
+  const page = findSourceElements(tree, 'hp:pagePr')[0]
+  const margin = page && firstChild(page, 'hp:margin')
+  if (!page || !margin) return undefined
+  const height = numberAttr(tree, page, 'height') - ['top', 'bottom', 'header', 'footer']
+    .reduce((sum, name) => sum + (numberAttr(tree, margin, name) || 0), 0)
+  return Number.isFinite(height) && height > 0 ? height : undefined
+}
+
+/**
+ * 내용을 빈 문단 하나로 줄인({@link reduceCellContent}) 셀의 새 높이(HWPUNIT). 원래 셀 높이가 쪽 본문보다 높을 때(쪽마다 나뉘어
+ * 여러 쪽에 걸친 셀)만 셀 안쪽 위·아래 여백 + 빈 줄 높이로 줄이고, 아니면 원래 높이를 그대로 쓴다(전과 같다). 원래 높이를 그대로
+ * 두면 빈 행이 그 높이를 최소 높이로 지켜 한/글에서 여러 쪽이 생긴다(R009 T2). 빈 줄 높이는 원래 셀에서 글자만 든 문단의 첫 줄
+ * 높이(`hp:lineseg vertsize`, 남긴 run과 글자 모양이 같은 문단 우선)이고, 없으면 {@link FALLBACK_LINE_HEIGHT}다.
+ */
+function reducedCellHeight(tree: SourceTree, table: SourceElement, source: SourceElement): number {
+  const sourceHeight = numberAttr(tree, firstChild(source, 'hp:cellSz'), 'height')
+  const body = pageBodyHeight(tree)
+  if (!Number.isFinite(sourceHeight) || body === undefined || sourceHeight <= body) return sourceHeight
+  const margin = attr(tree, source, 'hasMargin') === '1'
+    ? firstChild(source, 'hp:cellMargin')
+    : firstChild(table, 'hp:inMargin')
+  const vertical = Math.max(numberAttr(tree, margin, 'top') || 0, 0) + Math.max(numberAttr(tree, margin, 'bottom') || 0, 0)
+  const subList = firstChild(source, 'hp:subList')
+  const paragraphs = subList ? children(subList, 'hp:p') : []
+  const keptCharStyle = paragraphs[0] && firstChild(paragraphs[0], 'hp:run')
+    ? attr(tree, firstChild(paragraphs[0], 'hp:run')!, 'charPrIDRef')
+    : undefined
+  const lineHeight = (paragraph: SourceElement): number | undefined => {
+    const lines = firstChild(paragraph, 'hp:linesegarray')
+    const first = lines && firstChild(lines, 'hp:lineseg')
+    const height = numberAttr(tree, first, 'vertsize')
+    return Number.isFinite(height) && height > 0 ? height : undefined
+  }
+  const textOnly = paragraphs.filter(isTextOnlyParagraph)
+  const sameStyle = textOnly.filter((paragraph) => {
+    const run = firstChild(paragraph, 'hp:run')
+    return run !== undefined && attr(tree, run, 'charPrIDRef') === keptCharStyle
+  })
+  const line = [...sameStyle, ...textOnly].map(lineHeight).find((height) => height !== undefined) ?? FALLBACK_LINE_HEIGHT
+  return Math.min(sourceHeight, vertical + line)
+}
+
+/**
+ * 선택 행을 복제한 빈 행: 셀마다 빈 셀 복제, 셀 주소 `rowAddr`, 새 문단 ID. 내용을 줄인 셀은 높이도 빈 문단 높이로 줄인다
+ * ({@link reducedCellHeight}). `height`는 새 행 높이(셀 높이 최댓값)다.
+ */
+function cloneEmptyRow(context: TableContext, newRowIndex: number): { row: SourceElement; height: number } {
   const sourceCells = children(context.row, 'hp:tc')
   const row = cloneElement(context.tree, context.row)
   children(row, 'hp:tc').forEach((cell, index) => {
-    replaceSourceNode(DETACHED, cell, [cloneEmptyCellContent(context.tree, sourceCells[index])])
+    const source = sourceCells[index]
+    const clone = cloneEmptyCellContent(context.tree, source)
+    if (!isSimpleCell(source)) {
+      const size = firstChild(clone, 'hp:cellSz')
+      if (size) setSourceAttribute(DETACHED, size, 'height', String(reducedCellHeight(context.tree, context.table, source)))
+    }
+    replaceSourceNode(DETACHED, cell, [clone])
   })
+  let height = 0
   for (const cell of children(row, 'hp:tc')) {
     const address = firstChild(cell, 'hp:cellAddr')
     if (!address) throw new HwpxEditConflictError('복제할 표 셀 주소가 없습니다.')
     setSourceAttribute(DETACHED, address, 'rowAddr', String(newRowIndex))
+    height = Math.max(height, numberAttr(DETACHED, firstChild(cell, 'hp:cellSz'), 'height') || 0)
   }
   renumberParagraphs(findDescendantSourceElements(row, 'hp:p'), nextParagraphId(context.tree, ROW_PARAGRAPH_ID_MESSAGE))
-  return row
+  return { row, height }
 }
 
 /** 선택 열의 셀을 복제한 빈 셀: 빈 셀 복제, `colAddr`, 새 문단 ID(표 전체에서 이어 매김). */
@@ -867,11 +933,11 @@ export function planInsertTableRowAfter(sourcePackage: HwpxSourcePackage, select
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const { rows, selectedRowIndex, selectedRowHeight } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
-  const clone = cloneEmptyRow(context, selectedRowIndex + 1)
+  const { rows, selectedRowIndex } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  const { row: clone, height: newRowHeight } = cloneEmptyRow(context, selectedRowIndex + 1)
 
   const draft = draftTable(context)
-  setTableRows(draft, context, rows.length + 1, tableHeight(context) + selectedRowHeight)
+  setTableRows(draft, context, rows.length + 1, tableHeight(context) + newRowHeight)
   shiftRowAddresses(draft, rows, selectedRowIndex, 1)
   insertAfter(draft, draft.map(rows[selectedRowIndex]), clone)
   return {

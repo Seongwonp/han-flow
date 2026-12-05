@@ -64,15 +64,17 @@ const anchorKey = (sectionPath, textNodeId) => `${sectionPath}|${textNodeId}`
 
 /**
  * 문서 모양: 문서 순서 표 목록(안쪽 표·글상자 안 표 포함, 행 수·열 수), 셀 글자 anchor → (표 번호, 행, 열), 행마다 공백 아닌 글자 수와
- * 안쪽 표 여부.
+ * 안쪽 표 여부, 머리 글자(번호·글머리표, `marker`)가 붙은 문단의 글자 anchor 집합(`markedAnchors`).
  */
 export function documentShape(document) {
   const tables = []
   const cellOf = new Map()
+  const markedAnchors = new Set()
   const visitParagraphs = (paragraphs, cell) => {
     for (const paragraph of paragraphs) {
       for (const item of paragraph.content) {
         if (item.type === 'text') {
+          if (paragraph.marker && item.sourceAnchor) markedAnchors.add(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId))
           if (cell && item.sourceAnchor) cellOf.set(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId), cell)
           if (cell) tables[cell.table].rowInk[cell.row] += ink(item.text)
         } else if (item.type === 'table') {
@@ -97,7 +99,7 @@ export function documentShape(document) {
     })
   }
   for (const section of document.sections) visitParagraphs(section.blocks)
-  return { tables, cellOf }
+  return { tables, cellOf, markedAnchors }
 }
 
 /** 열어서 수치를 잰다(Han-Flow parser). 진단 code 개수, 문단·글자 수, 표 모양, Han-Flow 쪽 수 추정. */
@@ -159,14 +161,17 @@ const usableText = (context) => !context.emptyParagraph && !context.tableCaret &
 /** 시나리오 후보(문서 순서, 앞쪽 우선). 각 후보는 { context, offset, table?, row? }. */
 function candidatesFor(scenarioId, contexts, shape) {
   const located = (context) => shape.cellOf.get(anchorKey(context.sectionPath, context.textNodeId))
+  // 번호·글머리표 문단을 나누면 한/글도 새 문단에 머리 글자를 붙이고 뒤 번호를 다시 매긴다(한/글이 읽은 글이 바뀐다). 글자 수·글이
+  // 그대로라는 Enter 기대(T1·O1)와 맞지 않으므로 머리 글자 없는 문단만 후보로 쓴다.
+  const unmarked = (context) => !shape.markedAnchors.has(anchorKey(context.sectionPath, context.textNodeId))
   if (scenarioId === 'T1') {
     return contexts
-      .filter((context) => context.structure === 'TABLE_CELL_TEXT' && usableText(context) && !context.tableParagraph && !context.objectParagraph &&
+      .filter((context) => context.structure === 'TABLE_CELL_TEXT' && usableText(context) && unmarked(context) && !context.tableParagraph && !context.objectParagraph &&
         !context.structureGate?.split && context.text.length >= 3 && !SURROGATE.test(context.text.slice(0, 3)))
       .map((context) => ({ context, offset: 2 }))
   }
   if (scenarioId === 'O1') {
-    const objects = contexts.filter((context) => (context.objectParagraph || context.tableParagraph) && usableText(context) &&
+    const objects = contexts.filter((context) => (context.objectParagraph || context.tableParagraph) && usableText(context) && unmarked(context) &&
       !context.structureGate?.split && context.text.length >= 1 && !SURROGATE.test(context.text))
     const ordered = [
       ...objects.filter((context) => context.structure === 'TOP_LEVEL_TEXT' && context.text.length >= 3),

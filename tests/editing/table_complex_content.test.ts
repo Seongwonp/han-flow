@@ -276,3 +276,39 @@ describe('선언 표 크기가 행·열보다 작은 표', () => {
     expect(() => planDeleteTableRow(source, caretAt(source, '둘'))).toThrow('표 전체 높이가 선택 행 높이보다 작습니다.')
   })
 })
+
+describe('쪽 본문보다 높은(여러 쪽에 걸친) 셀 행 추가', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'han-flow-table-tall-'))
+  afterAll(() => rmSync(directory, { recursive: true, force: true }))
+
+  // R009 T2 재현: 쪽마다 나뉘는 바깥 표(1×1)의 셀이 쪽 본문(7400)보다 높다(30000). 셀 높이를 그대로 복제하면 빈 새 행이 그 높이를
+  // 최소 높이로 지켜 한/글에서 여러 쪽이 늘었다. 새 행은 여백 + 빈 줄 높이(글자만 든 같은 글자 모양 문단의 첫 줄)로 줄인다.
+  const tallCell = (inner: string) =>
+    '<hp:tc borderFillIDRef="3" header="0" hasMargin="1"><hp:subList vertAlign="CENTER">' +
+    tableParagraph(931, inner) + paragraph(932, run('긴 셀 설명'), true).replace('vertsize="1000"', 'vertsize="1200"') +
+    '</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/>' +
+    '<hp:cellSz width="6000" height="30000"/><hp:cellMargin left="100" right="100" top="100" bottom="150"/></hp:tc>'
+  const TALL = `<hp:tbl id="tall-table" rowCnt="1" colCnt="1" pageBreak="CELL"><hp:sz width="6000" height="7000"/>` +
+    `<hp:inMargin left="50" right="50" top="50" bottom="50"/><hp:tr>${tallCell(table('tall-inner', [cell(0, 0, paragraph(933, run('안쪽 칸')))], 1))}</hp:tr></hp:tbl>`
+
+  test('새 행 셀 높이는 원래 셀 높이가 아니라 여백 + 빈 줄 높이이고 표 높이도 그만큼만 는다', async () => {
+    const source = await openSource(directory, tableParagraph(930, TALL))
+    const plan = planInsertTableRowAfter(source, caretAt(source, '긴 셀 설명'))
+    const xml = tableXml(applyAndUndo(source, plan.command), 'tall-table')
+    expect(xml).toContain('rowCnt="2" colCnt="1"')
+    expect(xml).toContain(`<hp:sz width="6000" height="${7000 + 100 + 150 + 1200}"/>`)
+    expect(xml).toContain('<hp:cellAddr colAddr="0" rowAddr="1"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="6000" height="1450"/>')
+    expect(count(xml, /height="30000"/g)).toBe(1)
+  })
+
+  test('빈 줄 높이를 원래 셀에서 못 찾으면 기본 줄 높이를 쓰고, 셀 여백이 없으면 표 안쪽 여백을 쓴다', async () => {
+    // 글자 문단 대신 그림과 글자가 함께 든 문단(글자만 든 문단 없음), 셀 여백 대신 표 안쪽 여백(50 + 50).
+    const noText = TALL.replace(' hasMargin="1"', ' hasMargin="0"')
+      .replace(/<hp:p id="932"[\s\S]*?<\/hp:p>/, paragraph(932, `<hp:run charPrIDRef="0">${PICTURE}<hp:t>그림 글</hp:t></hp:run>`, true))
+    const source = await openSource(directory, tableParagraph(930, noText))
+    const plan = planInsertTableRowAfter(source, caretAt(source, '그림 글'))
+    const xml = tableXml(applyAndUndo(source, plan.command), 'tall-table')
+    expect(xml).toContain(`<hp:sz width="6000" height="${7000 + 50 + 50 + 1000}"/>`)
+    expect(xml).toContain('<hp:cellAddr colAddr="0" rowAddr="1"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="6000" height="1100"/>')
+  })
+})
