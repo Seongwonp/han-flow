@@ -301,3 +301,22 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
   `PARAGRAPH_HAS_OBJECT` 350, 글자 없는 문단 352(`NO_TEXT_OBJECT` 222·`TABLE_PARAGRAPH` 122·`EMPTY_PARAGRAPH` 8), 표가 든 문단 글자 52, 글자 막힘 12다.
 - **공개 corpus**: 불일치 0. 편집 golden은 머리글·병합 셀 문단의 나눔·병합 표본만 바뀌었다(거부 → 적용, exact undo·redo 확인).
 - 한/글에서 연 결과(경고 없이 열림, 행 높이·쪽 수)는 아직 사람이 확인하지 않았다.
+
+## 2026-12-05 — 복합 콘텐츠 셀·안쪽 표가 있는 표의 행·열(2단계 C1·C2)
+
+- **바뀐 것**: 행·열 추가·삭제(`table_patch.ts`)는 표 geometry(주소·span·크기·고유 ID)만 보고 셀 내용(그림·수식·여러 run·빈 문단·
+  `hp:fwSpace`)은 보지 않는다(C1). 안쪽 표가 든 바깥 표와 안쪽 표(깊이 무관)도 받는다(C2). 새 셀은 기준 셀의 셀 tag·주소·span·크기·여백을
+  복제하고, 단순 텍스트 셀이면 전과 같이 문단을 비우며 복합 콘텐츠 셀이면 첫 문단·첫 run 모양의 빈 문단 하나로 줄인다(개체·안쪽 표를
+  복제하지 않아 복구 기록 replay 검사는 그대로). 선언 표 크기가 선택 행·열보다 작은 표도 추가는 받는다(삭제는 거부). 셀 병합·분할은
+  전처럼 단순 텍스트 셀 표만이다.
+- **capability**: 행·열 command는 새 `tableStructure`(anchor의 `tableStructureEditable`, `tableStructureBlockers`: `merged-table`·
+  `header`)로 연다. 셀 모양·병합은 그대로 `cellStyle`(`cellStructureEditable`). 빈 문단·표 앞뒤 합성 anchor는 표 anchor가 아니라 막는다.
+- **측정**: 편집 coverage는 `tableStructure` capability가 열린 셀 글자를 골라 행·열 추가를 시험한다. 열린 셀이 없으면
+  `NO_SAFE_CELL_SELECTION:<이유>`(`merged-table`·`header`, 글자 anchor가 없으면 `no-anchor`)로 세고, capability가 연 셀에서 코어가 행
+  추가를 거부하면 `tableStructureMismatch`로 센다. 실제 문서 보고서에 `tableStructureReasons`(전체 사유)를 더했다.
+- **실제 문서 12종(rhwp 샘플 제외)**: 표 구조 41/230 → C1 103/230(행 103·열 103) → C2 154/230(67.0%, 행 154·열 154). Enter 81.6%·불일치 0 그대로,
+  표 불일치 0(C2 첫 측정에서 선언 표 높이가 행보다 작은 안쪽 표 1개가 행 추가 불일치였고, 추가는 받도록 고쳤다). 남은 거부는 병합 표
+  `NO_SAFE_CELL_SELECTION:merged-table` 64와 글자 anchor가 하나도 없는 표(빈 셀·개체만) `no-anchor` 12다.
+- **공개 corpus**: 불일치 0, 표 불일치 0, 표 구조 23/29(행 24·열 23). 편집 golden은 복합 콘텐츠 표 3종(report-toc·ext-hwpxlib-table-scores·
+  ext-pyhwpx-form-fields-spanning)의 행·열 추가·삭제 표본만 바뀌었다(거부 → 적용, exact undo·redo 확인). 셀 병합 표본은 그대로 거부다.
+- 한/글에서 연 결과(경고 없음, 새 행·열 모양, 안쪽 표가 커진 바깥 셀 높이·쪽 수)는 아직 사람이 확인하지 않았다. 병합 표의 행·열(C3·C4)은 남았다.

@@ -248,6 +248,17 @@ describe('리본 탭 markup', () => {
     // 표 탭을 이미 보고 있으면 점 표시는 하지 않는다.
     const onTableTab = render({ editing: editingSession, cellStyleAvailable: true, defaultRibbonTab: '표' })
     expect(onTableTab).not.toContain('viewer-ribbon-tab-badge')
+
+    // 복합 콘텐츠·안쪽 표 셀(2단계 C1·C2): 행·열 command만 열고 셀 모양·병합은 닫는다. 표 탭 표시도 켠다.
+    const rowsOnly = render({ editing: editingSession, cellStyleAvailable: false, tableStructureAvailable: true })
+    expect(tabs(rowsOnly).find(({ label }) => label === '표')?.context).toBe('table')
+    for (const label of ['아래에 표 행 추가', '현재 표 행 삭제', '오른쪽에 표 열 추가', '현재 표 열 삭제']) {
+      expect(control(rowsOnly, label)).not.toMatch(/\sdisabled=/u)
+    }
+    for (const label of ['셀 테두리 없음', '오른쪽 표 셀과 병합']) expect(control(rowsOnly, label)).toMatch(/\sdisabled=/u)
+    // 병합 표·머리글 셀은 셀 모양이 열려도 행·열 command를 닫을 수 있다.
+    const styleOnly = render({ editing: editingSession, cellStyleAvailable: true, tableStructureAvailable: false })
+    expect(control(styleOnly, '아래에 표 행 추가')).toMatch(/\sdisabled=/u)
   })
 
   test('보기 탭 확대/축소는 단축키 표기와 현재 배율을 보인다', () => {

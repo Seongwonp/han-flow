@@ -66,11 +66,16 @@ export interface EditingAnchorContext {
   structure: EditingStructure
   cellStyleId?: string
   /**
-   * 표 셀 text에서만 쓴다. true면 행·열·병합·분할·셀 style 같은 셀 구조 command와 여러 문단 범위 치환을 허용하는 셀이다.
+   * 표 셀 text에서만 쓴다. true면 병합·분할·셀 style 같은 셀 구조 command와 여러 문단 범위 치환을 허용하는 셀이다.
    * false면 안쪽 표·병합·머리글 셀이거나 여러 run·빈 문단·개체 문단이 있는 셀이다(`cellStructureBlockers`). 문단 나눔·병합은
    * 이 값과 상관없이 `structureGate`가 정한다.
    */
   cellStructureEditable?: boolean
+  /**
+   * 표 셀 text에서만 쓴다. true면 이 셀을 기준으로 행·열 추가·삭제(`table_patch.ts`)를 연다. 셀 내용(여러 run·빈 문단·개체
+   * 문단)과 상관없이 표 geometry로 정한다(`tableStructureBlockers`, 2단계 C1). 셀 병합·분할·셀 모양은 `cellStructureEditable`이다.
+   */
+  tableStructureEditable?: boolean
   /**
    * `hp:t`가 없는 빈 문단의 합성 anchor(`#hp:p:N:empty`)이면 true. text 입력과 문단 모양만 허용하고, 첫 입력이
    * `hp:t`를 만든 뒤에는 일반 anchor로 바뀐다.
@@ -108,6 +113,8 @@ export interface EditingCapabilities {
   paragraphStyle: EditingCapabilityState
   paragraphStructure: EditingCapabilityState
   cellStyle: EditingCapabilityState
+  /** 표 행·열 추가·삭제(`table_patch.ts`). 행·열 command는 셀 모양(`cellStyle`)과 따로 연다(2단계 C1). */
+  tableStructure: EditingCapabilityState
   /** caret 자리에 각주 만들기(`footnote_patch.ts`). 지우기는 `focus.footnotePath`가 있는 각주 본문이나 번호 표시를 품은 범위에서 한다. */
   footnote: EditingCapabilityState
   /** caret 자리에 미주 만들기. 자리 규칙은 각주와 같고, 지우기는 `focus.endnotePath`가 있는 미주 본문에서 한다. */
@@ -193,13 +200,20 @@ export function objectParagraphGate(paragraph: ViewerParagraph): ParagraphStruct
   return { split: reason, mergePrevious: reason, mergeNext: reason }
 }
 
+/** 표 셀 문단 anchor에 붙이는 셀 단위 값. */
+interface CellContextFlags {
+  cellStyleId?: string
+  cellStructureEditable: boolean
+  tableStructureEditable: boolean
+}
+
 /** 개체 문단 글자 anchor context. 표가 들면 `tableParagraph`, 그림만 들면 `objectParagraph`를 붙인다. */
 function objectParagraphContexts(
   paragraph: ViewerParagraph,
   texts: readonly ViewerText[],
   sectionPath: string,
   structure: EditingStructure,
-  cell?: { cellStyleId?: string; cellStructureEditable: boolean }
+  cell?: CellContextFlags
 ): EditingAnchorContext[] {
   const scopes = objectParagraphRangeScopes(sectionPath, paragraph)
   const gate = objectParagraphGate(paragraph)
@@ -321,7 +335,7 @@ function paragraphContexts(
   texts: readonly ViewerText[],
   structure: EditingStructure,
   rangeScope: string,
-  cell?: { cellStyleId?: string; cellStructureEditable: boolean },
+  cell?: CellContextFlags,
   structureGate?: ParagraphStructureGate
 ): EditingAnchorContext[] {
   const gate = structureGate && Object.keys(structureGate).length ? { structureGate } : {}
@@ -334,7 +348,7 @@ function paragraphContexts(
     paragraphId: paragraph.id,
     rangeScope,
     structure,
-    ...(cell ? { cellStyleId: cell.cellStyleId, cellStructureEditable: cell.cellStructureEditable } : {}),
+    ...(cell ? { cellStyleId: cell.cellStyleId, cellStructureEditable: cell.cellStructureEditable, tableStructureEditable: cell.tableStructureEditable } : {}),
     ...(isEmptyParagraphAnchorId(text.sourceAnchor!.textNodeId) ? { emptyParagraph: true } : {}),
     ...gate
   }))
@@ -395,7 +409,7 @@ function siblingStructure(
 export type CellStructureBlocker = 'nested' | 'merged' | 'header' | 'multi-run' | 'empty-sibling' | 'object-sibling'
 
 /**
- * 셀이 구조 command(행·열 추가/삭제, 병합·분할, 셀 style)의 대상이 될 수 없는 이유 목록. 비었으면 대상이다.
+ * 셀이 구조 command(병합·분할, 셀 style. 행·열 추가·삭제는 `tableStructureBlockers`)의 대상이 될 수 없는 이유 목록. 비었으면 대상이다.
  * text 입력은 이 조건과 무관하게 source anchor가 있는 run이면 허용한다. 편집 coverage 측정도 같은 함수로 사유를 센다.
  */
 export function cellStructureBlockers(cell: ViewerTableCell, nested: boolean): CellStructureBlocker[] {
@@ -411,13 +425,31 @@ export function cellStructureBlockers(cell: ViewerTableCell, nested: boolean): C
   return blockers
 }
 
+/**
+ * 표 행·열 command(추가·삭제)를 이 셀 기준으로 열 수 없는 이유(`tableStructureBlockers`). 순서는 고정이다.
+ * - `merged-table`: 표 어딘가에 행·열 병합 셀(rowSpan·colSpan이 1이 아님)이 있다
+ * - `header`: 머리글 셀
+ * 셀 내용(여러 run·빈 문단·개체 문단, 2단계 C1)과 표 깊이(안쪽 표의 셀·안쪽 표가 든 바깥 표, 2단계 C2)는 보지 않는다. 편집
+ * 코어(`table_patch.ts` `assertRectangularTable`)는 같은 geometry를 원문에서 다시 검사한다.
+ */
+export type TableStructureBlocker = 'merged-table' | 'header'
+
+export function tableStructureBlockers(table: ViewerTable, cell: ViewerTableCell): TableStructureBlocker[] {
+  const blockers: TableStructureBlocker[] = []
+  if (table.rows.some((row) => row.cells.some((candidate) => candidate.rowSpan !== 1 || candidate.columnSpan !== 1))) {
+    blockers.push('merged-table')
+  }
+  if (cell.header) blockers.push('header')
+  return blockers
+}
+
 function isStructureEditableCell(cell: ViewerTableCell, nested: boolean): boolean {
   return cellStructureBlockers(cell, nested).length === 0
 }
 
 /**
  * 표 셀 문단의 글자 anchor. 셀 문단에 든 안쪽 표는 그 문단 바로 뒤에 같은 규칙으로 센다(`nested`). 안쪽 표·병합·머리글 셀과
- * 여러 run·빈 문단·개체 문단이 있는 셀은 셀 구조 command(행·열·병합·분할·셀 모양)를 열지 않는다(`cellStructureEditable` false).
+ * 여러 run·빈 문단·개체 문단이 있는 셀은 셀 구조 command(병합·분할·셀 모양)를 열지 않는다(`cellStructureEditable` false).
  *
  * 문단 구조(Enter·경계 병합)는 셀 종류와 상관없이 문단마다 정한다(2단계 A1~A3): 셀 안 문단 목록에 본문과 같은 규칙
  * (`cellParagraphStructure` → `siblingStructure`)을 걸어 개체가 든 문단·빈 문단은 자기와 이웃 문단의 나눔·병합만 막는다.
@@ -431,6 +463,7 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
     const cellScope = `${sectionPath}:table-cell:${cell.sourceCellId ?? `${table.id}:r${cell.row}c${cell.column}`}`
     const paragraphTexts = cell.paragraphs.map(editableTexts)
     const cellStructureEditable = isStructureEditableCell(cell, nested)
+    const tableStructureEditable = tableStructureBlockers(table, cell).length === 0
     const paragraphScope = (paragraph: ViewerParagraph) => `${cellScope}:paragraph:${paragraph.id}`
     // 개체가 든 문단·빈 문단은 문단 나눔·병합·여러 문단 범위에서 빠진다.
     const structure = cellParagraphStructure(cell.paragraphs, cellScope)
@@ -441,7 +474,7 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
         // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 셀 구조 편집이 안 되는 셀(`cellStructureEditable` false)이고 문단 나눔·병합도 막는다.
         const objectTexts = objectParagraphTexts(paragraph)
         const own = objectTexts
-          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable })
+          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable, tableStructureEditable })
           : []
         return [...own, ...inner]
       }
@@ -449,7 +482,8 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
       const rangeScope = cellStructureEditable ? structure[index].rangeScope : paragraphScope(paragraph)
       return [...paragraphContexts(paragraph, texts, 'TABLE_CELL_TEXT', rangeScope, {
         cellStyleId: cell.borderFillId,
-        cellStructureEditable
+        cellStructureEditable,
+        tableStructureEditable
       }, structure[index].gate), ...inner]
     })
   }))
@@ -672,6 +706,7 @@ export function editingCapabilities(
       paragraphStyle: state,
       paragraphStructure: state,
       cellStyle: state,
+      tableStructure: state,
       footnote: state,
       endnote: state
     }
@@ -688,6 +723,7 @@ export function editingCapabilities(
       paragraphStyle: state,
       paragraphStructure: state,
       cellStyle: state,
+      tableStructure: state,
       footnote: state,
       endnote: state
     }
@@ -701,6 +737,7 @@ export function editingCapabilities(
       paragraphStyle: state,
       paragraphStructure: state,
       cellStyle: state,
+      tableStructure: state,
       footnote: state,
       endnote: state,
       focus
@@ -716,6 +753,7 @@ export function editingCapabilities(
       paragraphStyle: state,
       paragraphStructure: state,
       cellStyle: state,
+      tableStructure: state,
       footnote: state,
       endnote: state,
       focus
@@ -778,6 +816,11 @@ export function editingCapabilities(
     cellStyle: !structuralCell || !focus.cellStyleId
       ? unavailable('TABLE_CELL_STRUCTURE')
       : { available: true },
+    // 행·열 command는 `hp:t`가 있는 셀 글자에서 연다(빈 문단·표 앞뒤 합성 anchor는 표 anchor로 쓸 수 없다).
+    tableStructure: tableCell && anchor.tableStructureEditable === true && focus.tableStructureEditable === true &&
+      !emptyParagraph && !tableCaret
+      ? { available: true }
+      : unavailable('TABLE_CELL_STRUCTURE'),
     footnote: note(),
     endnote: note(),
     focus

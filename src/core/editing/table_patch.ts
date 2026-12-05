@@ -38,10 +38,11 @@ import {
  * 표 구조 command: 행 추가(선택 행 아래)·삭제, 열 추가(선택 열 오른쪽)·삭제, 수평 1×2 셀 병합(오른쪽 셀)과 그 분할.
  *
  * section source tree(`package_trees.ts` cache)에서 anchor의 `hp:t`부터 부모를 따라 `hp:tc`·`hp:tr`·`hp:tbl`을 찾고,
- * topology 검사(병합 없는 직사각형 표, 단순 텍스트 셀, 반복 머리글, 고유 ID, 크기 attribute)를 tree node와 따옴표를
- * 인식하는 attribute API로 한다. 교체 fragment는 표 node를 작업용 tree로 복제해 tree 연산(attribute 변경, 자식
- * 추가·삭제)으로 고친 뒤 직렬화한다. 손대지 않은 셀·행은 원문 표기 그대로이고, 새로 만든 빈 행·열·분할 셀은 전과 같이
- * 선택한 행·셀 원문을 복제해 `hp:t` 내용을 비우고 `hp:linesegarray`를 지우고 문단 ID를 새로 매긴 것이다.
+ * topology 검사(병합 없는 직사각형 표, 반복 머리글, 고유 ID, 크기 attribute, 셀 병합·분할은 단순 텍스트 셀)를 tree node와
+ * 따옴표를 인식하는 attribute API로 한다. 행·열 추가·삭제는 셀 내용(그림·수식·여러 run 등, 2단계 C1)과 안쪽 표(2단계 C2)를 보지
+ * 않는다. 교체 fragment는 표 node를 작업용 tree로 복제해 tree 연산(attribute 변경, 자식 추가·삭제)으로 고친 뒤 직렬화한다.
+ * 손대지 않은 셀·행은 원문 표기 그대로이고, 새로 만든 빈 행·열·분할 셀은 선택한 행·셀 원문을 복제해 `hp:t` 내용을 비우고
+ * `hp:linesegarray`를 지우고 문단 ID를 새로 매긴 것이다. 복합 콘텐츠 셀을 복제한 새 셀은 빈 문단 하나로 줄인다.
  *
  * planner가 만드는 command·inverse는 `patch-table-fragment`다. 표 원문 전체 대신 바꾸기 전 표 원문의 길이·SHA-256과
  * 원문 대비 변경 조각(`[offset, 지울 길이, 넣을 원문]`, {@link sourceTreeEdits})만 담는다. 적용은 현재 표 원문이 길이·SHA-256과
@@ -201,7 +202,22 @@ function assertSimpleCellContent(
   return paragraphs
 }
 
-function assertSimpleRectangularTable(context: TableContext): SimpleTable {
+/**
+ * 행·열 command가 표를 받는 조건.
+ * - `simpleContent`: true면 모든 셀이 단순 텍스트 문단(run 하나·`hp:t` 하나)만 담아야 한다(셀 병합). false면 셀 내용은 보지 않고
+ *   geometry(주소·span·크기)만 본다(행·열 추가·삭제, 2단계 C1).
+ * - `innerTables`: true면 셀 안에 다시 든 표(안쪽 표)가 있는 표도 받는다(행·열 추가·삭제, 2단계 C2). 새 행·열은 축소 복제
+ *   ({@link reduceCellContent})라 안쪽 표를 복제하지 않는다.
+ */
+interface RectangularTableOptions {
+  simpleContent: boolean
+  innerTables: boolean
+}
+
+const MERGE_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: true, innerTables: false }
+const ROW_COLUMN_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: false, innerTables: true }
+
+function assertRectangularTable(context: TableContext, options: RectangularTableOptions): SimpleTable {
   const { tree, table, row: selectedRow, cell: selectedCell } = context
   const rowCount = Number(attr(tree, table, 'rowCnt'))
   const columnCount = Number(attr(tree, table, 'colCnt'))
@@ -218,7 +234,7 @@ function assertSimpleRectangularTable(context: TableContext): SimpleTable {
   if (!Number.isFinite(tableWidth) || tableWidth < 0) {
     throw new HwpxEditConflictError('표 전체 너비가 올바르지 않습니다.')
   }
-  if (findFirstSourceElement(table, 'hp:tbl')) {
+  if (!options.innerTables && findFirstSourceElement(table, 'hp:tbl')) {
     throw new HwpxEditConflictError('중첩 표가 있는 표에는 아직 행을 추가할 수 없습니다.')
   }
   let selectedRowHeight = 0
@@ -258,12 +274,18 @@ function assertSimpleRectangularTable(context: TableContext): SimpleTable {
         selectedColumnWidth = cellWidth
       }
       const subLists = children(cell, 'hp:subList')
-      if (subLists.length !== 1) throw new HwpxEditConflictError('단순 텍스트 셀로 이루어진 표에만 행을 추가할 수 있습니다.')
-      assertSimpleCellContent(subLists[0], {
-        noParagraph: '빈 문단 구조가 없는 셀에는 행을 추가할 수 없습니다.',
-        complexElement: '이미지·제어 문자 등 복합 콘텐츠가 있는 표에는 아직 행을 추가할 수 없습니다.',
-        complexRun: '복합 콘텐츠가 있는 표에는 아직 행을 추가할 수 없습니다.'
-      })
+      if (subLists.length !== 1) {
+        throw new HwpxEditConflictError(options.simpleContent
+          ? '단순 텍스트 셀로 이루어진 표에만 행을 추가할 수 있습니다.'
+          : '문단 목록(subList)이 하나가 아닌 셀이 있는 표의 행·열은 아직 편집할 수 없습니다.')
+      }
+      if (options.simpleContent) {
+        assertSimpleCellContent(subLists[0], {
+          noParagraph: '빈 문단 구조가 없는 셀에는 행을 추가할 수 없습니다.',
+          complexElement: '이미지·제어 문자 등 복합 콘텐츠가 있는 표에는 아직 행을 추가할 수 없습니다.',
+          complexRun: '복합 콘텐츠가 있는 표에는 아직 행을 추가할 수 없습니다.'
+        })
+      }
       if (cell === selectedCell && attr(tree, cell, 'header') === '1') {
         throw new HwpxEditConflictError('반복 머리글 행을 기준으로 행을 추가할 수 없습니다.')
       }
@@ -272,12 +294,7 @@ function assertSimpleRectangularTable(context: TableContext): SimpleTable {
   const selectedRowIndex = rows.indexOf(selectedRow)
   if (selectedRowIndex < 0) throw new HwpxEditConflictError('선택한 표 행을 찾을 수 없습니다.')
   if (selectedColumnIndex < 0) throw new HwpxEditConflictError('선택한 표 열을 찾을 수 없습니다.')
-  if (tableHeight < selectedRowHeight) {
-    throw new HwpxEditConflictError('표 전체 높이가 선택 행 높이보다 작습니다.')
-  }
-  if (tableWidth < selectedColumnWidth) {
-    throw new HwpxEditConflictError('표 전체 너비가 선택 열 너비보다 작습니다.')
-  }
+  // 선언 표 크기가 선택 행·열보다 작은 표(변환본 안쪽 표 등)도 추가는 받는다(크기를 더할 뿐이다). 삭제는 각 planner가 거부한다.
   return { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedRowHeight, selectedColumnWidth }
 }
 
@@ -395,31 +412,83 @@ function renumberParagraphs(paragraphs: readonly SourceElement[], paragraphId: {
   }
 }
 
-/** 선택 행을 복제한 빈 행: 셀 주소 `rowAddr`, 빈 `hp:t`, `hp:linesegarray` 제거, 새 문단 ID. */
+/** 셀(`hp:tc`)이 단순 텍스트 문단(run 하나·`hp:t` 하나)만 담는지. 이런 셀은 전과 같이 문단을 모두 남긴 채 비워 복제한다. */
+function isSimpleCell(cell: SourceElement): boolean {
+  const subLists = children(cell, 'hp:subList')
+  if (subLists.length !== 1) return false
+  try {
+    assertSimpleCellContent(subLists[0], { noParagraph: '', complexElement: '', complexRun: '' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 복제한 셀(조각 node)의 내용을 빈 문단 하나로 줄인다(2단계 C1). 첫 문단의 여는 tag와 그 첫 run의 여는 tag만 남기고, 그 run에는
+ * 첫 `hp:t`를 비워 두거나(없으면 `<hp:t/>`를 새로 둔다) 나머지 run·개체·제어·안쪽 표·`hp:linesegarray`와 나머지 문단은 모두
+ * 버린다. 그래서 새 셀에는 원래 표에 없던 element가 생기지 않는다(`replay_guard`의 표 검사).
+ */
+function reduceCellContent(cell: SourceElement): void {
+  const subList = firstChild(cell, 'hp:subList')
+  const paragraph = subList && firstChild(subList, 'hp:p')
+  const run = paragraph && firstChild(paragraph, 'hp:run')
+  if (!subList || !paragraph || !run) {
+    throw new HwpxEditConflictError('빈 셀로 복제할 문단·run이 없는 셀이 있어 표 행·열을 추가할 수 없습니다.')
+  }
+  const firstText = firstChild(run, 'hp:t')
+  const text = firstText ?? parseSourceFragment('<hp:t/>').find(
+    (node): node is SourceElement => node.kind === 'element'
+  )!
+  if (firstText?.children.length) replaceElementChildren(DETACHED, firstText, [])
+  replaceElementChildren(DETACHED, run, [text])
+  replaceElementChildren(DETACHED, paragraph, [run])
+  replaceElementChildren(DETACHED, subList, [paragraph])
+}
+
+/**
+ * 선택 행·열의 셀을 복제한 빈 셀. 단순 텍스트 셀은 전과 같이 `hp:t` 내용을 비우고 `hp:linesegarray`를 지운다. 그림·수식·
+ * 여러 run·안쪽 표 같은 복합 콘텐츠 셀은 빈 문단 하나로 줄인다({@link reduceCellContent}). 셀 여는 tag·주소·span·크기·여백은
+ * 원문 그대로다(주소는 호출한 쪽이 고친다).
+ */
+function cloneEmptyCellContent(tree: SourceTree, source: SourceElement): SourceElement {
+  const cell = cloneElement(tree, source)
+  if (isSimpleCell(source)) {
+    emptyTexts(cell)
+    removeLineSegments(DETACHED, cell)
+  } else {
+    reduceCellContent(cell)
+  }
+  return cell
+}
+
+/** 선택 행을 복제한 빈 행: 셀마다 빈 셀 복제, 셀 주소 `rowAddr`, 새 문단 ID. */
 function cloneEmptyRow(context: TableContext, newRowIndex: number): SourceElement {
+  const sourceCells = children(context.row, 'hp:tc')
   const row = cloneElement(context.tree, context.row)
-  for (const address of findDescendantSourceElements(row, 'hp:cellAddr')) {
+  children(row, 'hp:tc').forEach((cell, index) => {
+    replaceSourceNode(DETACHED, cell, [cloneEmptyCellContent(context.tree, sourceCells[index])])
+  })
+  for (const cell of children(row, 'hp:tc')) {
+    const address = firstChild(cell, 'hp:cellAddr')
+    if (!address) throw new HwpxEditConflictError('복제할 표 셀 주소가 없습니다.')
     setSourceAttribute(DETACHED, address, 'rowAddr', String(newRowIndex))
   }
-  emptyTexts(row)
-  removeLineSegments(DETACHED, row)
   renumberParagraphs(findDescendantSourceElements(row, 'hp:p'), nextParagraphId(context.tree, ROW_PARAGRAPH_ID_MESSAGE))
   return row
 }
 
-/** 선택 열의 셀을 복제한 빈 셀: `colAddr`, 빈 `hp:t`, `hp:linesegarray` 제거, 새 문단 ID(표 전체에서 이어 매김). */
+/** 선택 열의 셀을 복제한 빈 셀: 빈 셀 복제, `colAddr`, 새 문단 ID(표 전체에서 이어 매김). */
 function cloneEmptyCell(
   context: TableContext,
   source: SourceElement,
   newColumnIndex: number,
   paragraphId: { next: number }
 ): SourceElement {
-  const cell = cloneElement(context.tree, source)
-  const address = findFirstSourceElement(cell, 'hp:cellAddr')
+  const cell = cloneEmptyCellContent(context.tree, source)
+  const address = firstChild(cell, 'hp:cellAddr')
   if (!address) throw new HwpxEditConflictError('복제할 표 셀 주소가 없습니다.')
   setSourceAttribute(DETACHED, address, 'colAddr', String(newColumnIndex))
-  emptyTexts(cell)
-  removeLineSegments(DETACHED, cell)
   renumberParagraphs(findDescendantSourceElements(cell, 'hp:p'), paragraphId)
   return cell
 }
@@ -600,7 +669,7 @@ export function planMergeTableCellRight(
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '셀 병합은 하나의 표 셀에서만 실행할 수 있습니다.')
-  const { rows, columnCount, selectedRowIndex, selectedColumnIndex } = assertSimpleRectangularTable(context)
+  const { rows, columnCount, selectedRowIndex, selectedColumnIndex } = assertRectangularTable(context, MERGE_TABLE_OPTIONS)
   if (selectedColumnIndex >= columnCount - 1) {
     throw new HwpxEditConflictError('오른쪽에 병합할 표 셀이 없습니다.')
   }
@@ -683,14 +752,15 @@ export function planInsertTableColumnAfter(
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const simple = assertSimpleRectangularTable(context)
+  const simple = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   const selectedCells = uniformColumnCells(context, simple, '행마다 너비가 다른 열은 아직 추가할 수 없습니다.')
-  const insertedTextsBeforeSelection = selectedCells
-    .slice(0, selectedRowIndex)
-    .reduce((count, cell) => count + findDescendantSourceElements(cell, 'hp:t').length, 0)
   const paragraphId = nextParagraphId(context.tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
   const clones = selectedCells.map((cell) => cloneEmptyCell(context, cell, selectedColumnIndex + 1, paragraphId))
+  // 선택 행 위에 새로 끼는 `hp:t`는 복제한 셀(복합 콘텐츠 셀은 빈 문단 하나로 줄였다) 기준으로 센다.
+  const insertedTextsBeforeSelection = clones
+    .slice(0, selectedRowIndex)
+    .reduce((count, cell) => count + findDescendantSourceElements(cell, 'hp:t').length, 0)
 
   const { tree } = context
   const draft = draftTable(context)
@@ -728,7 +798,7 @@ export function planDeleteTableColumn(
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 삭제는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const simple = assertSimpleRectangularTable(context)
+  const simple = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   if (columnCount <= 1) {
     throw new HwpxEditConflictError('표에는 하나 이상의 열이 남아 있어야 합니다.')
@@ -797,7 +867,7 @@ export function planInsertTableRowAfter(sourcePackage: HwpxSourcePackage, select
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const { rows, selectedRowIndex, selectedRowHeight } = assertSimpleRectangularTable(context)
+  const { rows, selectedRowIndex, selectedRowHeight } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
   const clone = cloneEmptyRow(context, selectedRowIndex + 1)
 
   const draft = draftTable(context)
@@ -815,7 +885,7 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 삭제는 하나의 표 행에서만 실행할 수 있습니다.', false)
-  const { rows, selectedRowIndex, selectedRowHeight } = assertSimpleRectangularTable(context)
+  const { rows, selectedRowIndex, selectedRowHeight } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
   const { tree, row } = context
   const bodyRows = rows.filter((candidate) => children(candidate, 'hp:tc').every(
     (cell) => attr(tree, cell, 'header') !== '1'
@@ -837,6 +907,10 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
     sectionPath,
     rows.indexOf(targetRow) > selectedRowIndex ? targetOriginalOrdinal - deletedTextCount : targetOriginalOrdinal
   )
+
+  if (tableHeight(context) < selectedRowHeight) {
+    throw new HwpxEditConflictError('표 전체 높이가 선택 행 높이보다 작습니다.')
+  }
 
   const draft = draftTable(context)
   setTableRows(draft, context, rows.length - 1, tableHeight(context) - selectedRowHeight)

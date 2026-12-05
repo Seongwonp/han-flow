@@ -679,10 +679,10 @@ export class EditingEngine {
       await this.projection.documentFor(this.history.package),
       request.selectionBefore
     )
-    if (!capabilities.cellStyle.available) {
+    if (!capabilities.tableStructure.available) {
       throw new EditingOperationError(
         'EDITING_UNSUPPORTED',
-        '행 추가는 하나의 안전한 일반 body 셀을 선택했을 때만 실행할 수 있습니다.'
+        '행 추가는 병합 없는 표의 머리글이 아닌 셀 하나를 선택했을 때만 실행할 수 있습니다.'
       )
     }
     const plan = planInsertTableRowAfter(this.history.package, request.selectionBefore)
@@ -708,10 +708,10 @@ export class EditingEngine {
       await this.projection.documentFor(this.history.package),
       request.selectionBefore
     )
-    if (!capabilities.cellStyle.available) {
+    if (!capabilities.tableStructure.available) {
       throw new EditingOperationError(
         'EDITING_UNSUPPORTED',
-        '행 삭제는 하나의 안전한 일반 body 셀을 선택했을 때만 실행할 수 있습니다.'
+        '행 삭제는 병합 없는 표의 머리글이 아닌 셀 하나를 선택했을 때만 실행할 수 있습니다.'
       )
     }
     const plan = planDeleteTableRow(this.history.package, request.selectionBefore)
@@ -737,10 +737,10 @@ export class EditingEngine {
       await this.projection.documentFor(this.history.package),
       request.selectionBefore
     )
-    if (!capabilities.cellStyle.available) {
+    if (!capabilities.tableStructure.available) {
       throw new EditingOperationError(
         'EDITING_UNSUPPORTED',
-        '열 추가는 하나의 안전한 일반 body 셀을 선택했을 때만 실행할 수 있습니다.'
+        '열 추가는 병합 없는 표의 머리글이 아닌 셀 하나를 선택했을 때만 실행할 수 있습니다.'
       )
     }
     const plan = planInsertTableColumnAfter(this.history.package, request.selectionBefore)
@@ -766,10 +766,10 @@ export class EditingEngine {
       await this.projection.documentFor(this.history.package),
       request.selectionBefore
     )
-    if (!capabilities.cellStyle.available) {
+    if (!capabilities.tableStructure.available) {
       throw new EditingOperationError(
         'EDITING_UNSUPPORTED',
-        '열 삭제는 하나의 안전한 일반 body 셀을 선택했을 때만 실행할 수 있습니다.'
+        '열 삭제는 병합 없는 표의 머리글이 아닌 셀 하나를 선택했을 때만 실행할 수 있습니다.'
       )
     }
     const plan = planDeleteTableColumn(this.history.package, request.selectionBefore)

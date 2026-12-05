@@ -45,8 +45,13 @@ const CELL_FIXTURE_REASONS = {
   NO_TEXT_OBJECT: 1,
   TABLE_PARAGRAPH: 7
 }
-// 일반 표 하나만 행·열 추가를 모두 받는다. 일반 셀이 있지만 안쪽 표가 든 표는 둘 다 거부한다.
-const CELL_FIXTURE_TABLES = { row: 1, column: 1, both: 1 }
+// 행·열 추가는 셀 내용(2단계 C1)·표 깊이(C2)와 상관없이 표 geometry로 정한다: 일반·안쪽 표가 든 표·안쪽 표·여러 run·빈 문단·
+// 수식 문단 표 6개가 받는다. 병합 표·머리글 셀만 있는 표는 capability가 셀을 열지 않는다(`NO_SAFE_CELL_SELECTION:<이유>`).
+const CELL_FIXTURE_TABLES = { row: 6, column: 6, both: 6 }
+const CELL_FIXTURE_TABLE_REASONS = {
+  'NO_SAFE_CELL_SELECTION:header': 1,
+  'NO_SAFE_CELL_SELECTION:merged-table': 1
+}
 
 const pick = (metrics) => Object.fromEntries(COUNT_KEYS.map((key) => [key, metrics[key]]))
 
@@ -229,6 +234,8 @@ test('편집 coverage는 Enter 셀 gate 하위 사유·글자 없는 문단·행
       { row: metrics.tableRowEditable, column: metrics.tableColumnEditable, both: metrics.tableStructureEditable },
       CELL_FIXTURE_TABLES
     )
+    assert.deepEqual(metrics.rejectionReasons.tableStructure, CELL_FIXTURE_TABLE_REASONS)
+    assert.equal(metrics.tableStructureMismatch, 0)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

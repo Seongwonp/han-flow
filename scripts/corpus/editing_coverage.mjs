@@ -273,15 +273,19 @@ function emptyContainerCounts() {
  * 표 셀 글자 anchor id → 그 셀이 구조 편집 대상이 아닌 이유(`cellStructureBlockers`, capability와 같은 함수). 본문 문단의 표와
  * 그 셀 안에 다시 든 표(안쪽 표, 깊이 무관)를 capability(`tableContexts`)와 같은 방식으로 걷는다.
  */
-function cellStructureBlockerMap(core, document) {
+function cellStructureBlockerMap(core, document, tableResult = new Map()) {
   const result = new Map()
   const walkTable = (table, nested) => {
     for (const row of table.rows) {
       for (const cell of row.cells) {
         const blockers = core.cellStructureBlockers(cell, nested)
+        const tableBlockers = core.tableStructureBlockers(table, cell)
         for (const paragraph of cell.paragraphs) {
           for (const item of paragraph.content) {
-            if (item.type === 'text' && item.sourceAnchor) result.set(item.sourceAnchor.textNodeId, blockers)
+            if (item.type === 'text' && item.sourceAnchor) {
+              result.set(item.sourceAnchor.textNodeId, blockers)
+              tableResult.set(item.sourceAnchor.textNodeId, tableBlockers)
+            }
             else if (item.type === 'table') walkTable(item, true)
           }
         }
@@ -324,7 +328,9 @@ export async function measureEditingCoverage(path) {
     sectionPath,
     { ...document, sections: document.sections[position] ? [document.sections[position]] : [] }
   ]))
-  const cellBlockers = cellStructureBlockerMap(core, document)
+  // 표 셀 글자 anchor id → 행·열 command를 그 셀 기준으로 열 수 없는 이유(`tableStructureBlockers`, 2단계 C1).
+  const tableBlockers = new Map()
+  const cellBlockers = cellStructureBlockerMap(core, document, tableBlockers)
   const rejections = emptyRejections()
   const dryRuns = new Map()
   const memoAttempt = (key, module, action) => {
@@ -369,6 +375,7 @@ export async function measureEditingCoverage(path) {
     tableStructureEditable: 0,
     tableRowEditable: 0,
     tableColumnEditable: 0,
+    tableStructureMismatch: 0,
     tableCaretAnchors: 0,
     tableCaretEditable: 0,
     characters: 0,
@@ -625,19 +632,30 @@ export async function measureEditingCoverage(path) {
     }
   }
 
-  // 4) 표 구조: 안전한 셀 하나를 골라 행 추가·열 추가 plan을 모두 만들 수 있는지 확인한다. 행 추가(`tableRowEditable`)와
-  //    열 추가(`tableColumnEditable`)는 따로도 센다(2026-12-05, A0).
+  // 4) 표 구조: 행·열 command capability(`tableStructure`)가 열린 셀 글자 하나를 골라 행 추가·열 추가 plan을 모두 만들 수
+  //    있는지 확인한다. 행 추가(`tableRowEditable`)와 열 추가(`tableColumnEditable`)는 따로도 센다(2026-12-05, A0).
+  //    셀 내용과 상관없이 표 geometry로 정하므로(2단계 C1) 글자를 고칠 수 있는 셀이면 후보다. 열린 셀이 없으면
+  //    `NO_SAFE_CELL_SELECTION:<이유>`(`tableStructureBlockers` 순서로 `+` 연결, 글자 anchor가 없으면 `no-anchor`)로 센다.
+  //    capability가 연 셀에서 코어가 행 추가를 거부하면 `tableStructureMismatch`다(열 추가는 열 너비가 행마다 다른 표를
+  //    코어만 거부하므로 세지 않는다).
   for (const table of structure.tables) {
-    const cell = table.cells.find((candidate) => cellAnchor.has(candidate))
+    let run
+    for (const candidate of table.cells) {
+      run = candidate.runs.find((item) => runState.get(item.textNodeId)?.capabilities?.tableStructure?.available)
+      if (run) break
+    }
     let reason
-    if (!cell) reason = 'NO_SAFE_CELL_SELECTION'
-    else {
-      const run = cellAnchor.get(cell)
+    if (!run) {
+      const anchoredRun = table.cells.flatMap((candidate) => candidate.runs).find((item) => tableBlockers.has(item.textNodeId))
+      const blockers = anchoredRun ? tableBlockers.get(anchoredRun.textNodeId) : undefined
+      reason = `NO_SAFE_CELL_SELECTION:${!anchoredRun ? 'no-anchor' : blockers.length ? blockers.join('+') : 'cell'}`
+    } else {
       const selection = collapsed(run.sectionPath, run.textNodeId)
       const rowReason = attempt('table_patch', () => core.planInsertTableRowAfter(sourcePackage, selection))
       const columnReason = attempt('table_patch', () => core.planInsertTableColumnAfter(sourcePackage, selection))
       if (!rowReason) metrics.tableRowEditable += 1
       if (!columnReason) metrics.tableColumnEditable += 1
+      if (rowReason) metrics.tableStructureMismatch += 1
       reason = rowReason ?? columnReason
     }
     if (reason) count(rejections.tableStructure, reason)
@@ -661,7 +679,7 @@ const SUM_KEYS = [
   'noteInsertEditable', 'noteInsertMismatch',
   'noTextParagraphs', 'noTextParagraphsEditable',
   'tableCells', 'tableCellsEditable', 'tableCellStyleEditable', 'tables', 'tableStructureEditable',
-  'tableRowEditable', 'tableColumnEditable',
+  'tableRowEditable', 'tableColumnEditable', 'tableStructureMismatch',
   'tableCaretAnchors', 'tableCaretEditable',
   'characters', 'editableCharacters'
 ]

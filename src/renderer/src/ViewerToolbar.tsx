@@ -62,6 +62,8 @@ interface ViewerToolbarProps {
   paragraphStyleAvailable: boolean
   activeCellStyle?: RibbonCellStyleState
   cellStyleAvailable: boolean
+  /** 표 행·열 추가·삭제를 열 수 있는지. 주지 않으면 셀 모양과 같다(셀 내용과 상관없이 표 geometry로 정한다, 2단계 C1). */
+  tableStructureAvailable?: boolean
   tableCellSelectionAvailable: boolean
   cellStyleTitle?: string
   characterStyleTitle?: string
@@ -169,6 +171,7 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
     paragraphStyleAvailable: paragraphStyleState,
     activeCellStyle,
     cellStyleAvailable: cellStyleState,
+    tableStructureAvailable: tableStructureState = cellStyleState,
     tableCellSelectionAvailable: tableCellSelectionState,
     cellStyleTitle,
     characterStyleTitle,
@@ -223,6 +226,7 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
   const characterStyleAvailable = isEditing && characterStyleState
   const paragraphStyleAvailable = isEditing && paragraphStyleState
   const cellStyleAvailable = isEditing && cellStyleState
+  const tableStructureAvailable = isEditing && tableStructureState
   const tableCellSelectionAvailable = isEditing && tableCellSelectionState
   const footnoteAvailable = isEditing && footnoteState
   const footnoteDeleteAvailable = isEditing && footnoteDeleteState
@@ -230,7 +234,7 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
   const endnoteDeleteAvailable = isEditing && endnoteDeleteState
   const noteInsertHint = noteUnavailableTitle ?? '본문·표 셀·글상자 문단 글자 사이에 caret을 두면 넣을 수 있습니다.'
   // caret이 표 안에 있으면 탭은 그대로 두고 `표` 탭에만 표시한다.
-  const tableContextActive = cellStyleAvailable || tableCellSelectionAvailable
+  const tableContextActive = cellStyleAvailable || tableStructureAvailable || tableCellSelectionAvailable
 
   // 선택한 탭은 이 창의 renderer state로만 기억한다. 편집 시작·종료 때만 기본 탭으로 옮긴다.
   const [selectedTab, setSelectedTab] = useState<RibbonTab>(() => defaultRibbonTab ?? initialRibbonTab(isEditing))
@@ -343,10 +347,10 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
         <button aria-label="셀 테두리 없음" title="사방 테두리 없음" onMouseDown={keepCaret} onClick={() => onCellStyle({ borderType: 'NONE' })} disabled={!cellStyleAvailable || pending}>선 없음</button>
       </>, { className: 'viewer-ribbon-cell-group', controlsClassName: 'viewer-ribbon-cell-controls', title: cellStyleTitle })}
       {group('표 구조', <>
-        <button aria-label="아래에 표 행 추가" title="현재 셀 아래에 빈 행 추가" onMouseDown={keepCaret} onClick={onInsertTableRowAfter} disabled={!cellStyleAvailable || pending}>아래 행＋</button>
-        <button aria-label="현재 표 행 삭제" title="현재 셀이 있는 body 행 삭제" onMouseDown={keepCaret} onClick={onDeleteTableRow} disabled={!cellStyleAvailable || pending}>현재 행−</button>
-        <button aria-label="오른쪽에 표 열 추가" title="현재 열 오른쪽에 빈 열 추가" onMouseDown={keepCaret} onClick={onInsertTableColumnAfter} disabled={!cellStyleAvailable || pending}>오른쪽 열＋</button>
-        <button aria-label="현재 표 열 삭제" title="현재 셀이 있는 열 삭제" onMouseDown={keepCaret} onClick={onDeleteTableColumn} disabled={!cellStyleAvailable || pending}>현재 열−</button>
+        <button aria-label="아래에 표 행 추가" title="현재 셀 아래에 빈 행 추가" onMouseDown={keepCaret} onClick={onInsertTableRowAfter} disabled={!tableStructureAvailable || pending}>아래 행＋</button>
+        <button aria-label="현재 표 행 삭제" title="현재 셀이 있는 body 행 삭제" onMouseDown={keepCaret} onClick={onDeleteTableRow} disabled={!tableStructureAvailable || pending}>현재 행−</button>
+        <button aria-label="오른쪽에 표 열 추가" title="현재 열 오른쪽에 빈 열 추가" onMouseDown={keepCaret} onClick={onInsertTableColumnAfter} disabled={!tableStructureAvailable || pending}>오른쪽 열＋</button>
+        <button aria-label="현재 표 열 삭제" title="현재 셀이 있는 열 삭제" onMouseDown={keepCaret} onClick={onDeleteTableColumn} disabled={!tableStructureAvailable || pending}>현재 열−</button>
         <button aria-label="오른쪽 표 셀과 병합" title="현재 셀을 바로 오른쪽 셀과 병합" onMouseDown={keepCaret} onClick={onMergeTableCellRight} disabled={!cellStyleAvailable || pending}>오른쪽 병합</button>
         <button aria-label="선택한 병합 표 셀 분할" title="선택한 1×2 병합 셀을 두 셀로 분할" onMouseDown={keepCaret} onClick={onSplitTableCell} disabled={!tableCellSelectionAvailable || pending}>병합 셀 분할</button>
       </>, { className: 'viewer-ribbon-cell-group', controlsClassName: 'viewer-ribbon-cell-controls', title: cellStyleTitle })}

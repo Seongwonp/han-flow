@@ -238,7 +238,8 @@ export type TableCellEditingMode = 'structure' | 'text'
  * - `'structure'`: 병합되지 않은 일반 body 셀. text와 문단 나눔·범위 치환, 행·열·셀 style command를 허용한다.
  * - `'text'`: 안쪽 표·병합·머리글 셀이나 여러 run·빈 문단·개체 문단이 있는 셀. 문단 하나 안의 text 입력·삭제·치환,
  *   글자·문단 모양(capability가 ribbon·단축키를 연다)과 문단마다 gate(`cellParagraphStructure`)를 통과한 Enter·경계 병합을
- *   허용한다(2단계 A1~A3). 여러 문단 범위 치환과 셀 구조 command는 열지 않는다.
+ *   허용한다(2단계 A1~A3). 여러 문단 범위 치환과 병합·분할·셀 모양은 열지 않는다(행·열 추가·삭제는
+ *   셀 내용·표 깊이와 상관없이 capability `tableStructure`가 연다, 2단계 C1·C2).
  * 쪽을 넘어 나뉜 셀 조각은 조각 사이 caret·선택 복원을 검증하지 않았으므로 편집하지 않는다.
  */
 export function tableCellEditingMode(cell: ViewerTableCell, measurable = false): TableCellEditingMode | undefined {
@@ -1734,7 +1735,7 @@ export function TableView({
     const cellFrame = containerObjectFrame(cell.width, cell.height, cell.margin)
     const cellObjects = hasContainerPageObjects(cell.paragraphs)
     const cellRangeScope = tableCellRangeScope(table.id, cell)
-    // 안쪽 표는 셀 선택(병합·분할)과 행·열·셀 모양 command를 열지 않는다.
+    // 안쪽 표는 셀 선택(병합·분할)과 셀 모양 command를 열지 않는다(행·열 추가·삭제는 capability `tableStructure`).
     const cellSelection = editing && !measurable && !nested
       ? selectableMergedTableCell(table, cell)
       : undefined
@@ -3034,7 +3035,7 @@ export default function App() {
     if (
       !editing ||
       !editingSelection ||
-      !editingCapabilityState.cellStyle.available
+      !editingCapabilityState.tableStructure.available
     ) return
     const sessionId = editing.sessionId
     const requested = editingSelectionRef.current ?? editingSelection
@@ -3060,7 +3061,7 @@ export default function App() {
   }, [
     editing?.sessionId,
     editingSelection,
-    editingCapabilityState.cellStyle.available,
+    editingCapabilityState.tableStructure.available,
     applyEditingResult,
     recoverEditingFailure
   ])
@@ -3068,7 +3069,7 @@ export default function App() {
     if (
       !editing ||
       !editingSelection ||
-      !editingCapabilityState.cellStyle.available
+      !editingCapabilityState.tableStructure.available
     ) return
     const sessionId = editing.sessionId
     const requested = editingSelectionRef.current ?? editingSelection
@@ -3094,7 +3095,7 @@ export default function App() {
   }, [
     editing?.sessionId,
     editingSelection,
-    editingCapabilityState.cellStyle.available,
+    editingCapabilityState.tableStructure.available,
     applyEditingResult,
     recoverEditingFailure
   ])
@@ -3102,7 +3103,7 @@ export default function App() {
     if (
       !editing ||
       !editingSelection ||
-      !editingCapabilityState.cellStyle.available
+      !editingCapabilityState.tableStructure.available
     ) return
     const sessionId = editing.sessionId
     const requested = editingSelectionRef.current ?? editingSelection
@@ -3128,7 +3129,7 @@ export default function App() {
   }, [
     editing?.sessionId,
     editingSelection,
-    editingCapabilityState.cellStyle.available,
+    editingCapabilityState.tableStructure.available,
     applyEditingResult,
     recoverEditingFailure
   ])
@@ -3136,7 +3137,7 @@ export default function App() {
     if (
       !editing ||
       !editingSelection ||
-      !editingCapabilityState.cellStyle.available
+      !editingCapabilityState.tableStructure.available
     ) return
     const sessionId = editing.sessionId
     const requested = editingSelectionRef.current ?? editingSelection
@@ -3162,7 +3163,7 @@ export default function App() {
   }, [
     editing?.sessionId,
     editingSelection,
-    editingCapabilityState.cellStyle.available,
+    editingCapabilityState.tableStructure.available,
     applyEditingResult,
     recoverEditingFailure
   ])
@@ -3769,6 +3770,7 @@ export default function App() {
       paragraphStyleAvailable={paragraphStyleAvailable}
       activeCellStyle={activeCellStyle}
       cellStyleAvailable={cellStyleAvailable}
+      tableStructureAvailable={editingCapabilityState.tableStructure.available}
       tableCellSelectionAvailable={Boolean(tableCellSelection)}
       cellStyleTitle={editingCapabilityStatus('표 셀 모양', editingCapabilityState.cellStyle.reason)}
       characterStyleTitle={editingCapabilityStatus('글자 모양', characterStyleState.reason)}
