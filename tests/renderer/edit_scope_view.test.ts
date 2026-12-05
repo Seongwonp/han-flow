@@ -7,7 +7,7 @@ import { ViewerDocument, ViewerNoteList, ViewerObjectPlaceholder } from '../../s
 import { listEditingAnchorContexts, topLevelParagraphStructure } from '../../src/core/editing/editing_capability'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
-import { FootnoteAreaView, NoteListView, ObjectPlaceholderView, objectTextEditing, ParagraphView, sublistParagraphEditing, TextBoxView } from '../../src/renderer/src/App'
+import { FootnoteAreaView, HeaderFooterView, NoteListView, ObjectPlaceholderView, objectTextEditing, ParagraphView, sublistParagraphEditing, TextBoxView } from '../../src/renderer/src/App'
 import { sectionFootnoteSettings } from '../../src/core/layout/footnote_layout'
 import { paginateViewerDocument } from '../../src/core/layout/pagination'
 import { createEditScopeHwpx, createObjectParagraphHwpx, createSublistEditHwpx, OBJECT_PARAGRAPH_TEXTS, SUBLIST_EDIT_TEXTS } from '../fixtures/public/create_synthetic_hwpx'
@@ -122,6 +122,18 @@ describe('편집 범위 확장 화면', () => {
     const markup = render(createElement(ParagraphView, { paragraph: header, document, editing: active }))
     expect(markup).toContain('aria-label="HWPX 머리말 편집"')
     expect(markup).toContain('data-editor-range-scope="Contents/section0.xml:header-footer:s0:header0:p0"')
+  })
+
+  test('머리말 칸은 focus event가 없어도(창이 OS focus를 잃음) 입력·조합·키·마우스로 그 쪽을 활성화한다', () => {
+    const onActivate = jest.fn()
+    const control = document.sections[0].headers[0]
+    const view = (editing?: unknown) => (HeaderFooterView({ control, kind: 'header', document: document as any, offset: 0, editing: editing as any, onActivate }) as any)
+      .props.children[0].props
+    const props = view(pageEditing({ allowObjectParagraph: true }))
+    for (const handler of ['onFocusCapture', 'onCompositionStartCapture', 'onInputCapture', 'onKeyDownCapture', 'onMouseUpCapture']) {
+      expect(props[handler]).toBe(onActivate)
+    }
+    expect(view(undefined).onInputCapture).toBeUndefined()
   })
 })
 

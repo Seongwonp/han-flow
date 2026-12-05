@@ -1264,8 +1264,7 @@ function captureVisualState(window: BrowserWindow): void {
       return
     }
     if (!editTriggered && editText) {
-      editTriggered = true
-      stableSamples = 0
+      editTriggered = true      stableSamples = 0
       previousSignature = ''
       editProbe = await window.webContents.executeJavaScript(`(async () => {
         let phase = 'edit-button'
@@ -1673,7 +1672,20 @@ function captureVisualState(window: BrowserWindow): void {
             text: element.textContent
           })),
           undoDisabled: document.querySelector('[aria-label="실행 취소"]')?.disabled,
-          redoDisabled: document.querySelector('[aria-label="다시 실행"]')?.disabled
+          redoDisabled: document.querySelector('[aria-label="다시 실행"]')?.disabled,
+          editTarget: ${JSON.stringify(editTarget ?? null)},
+          documentFocused: document.hasFocus(),
+          activeSurface: document.activeElement?.dataset?.sourceTextNodeId,
+          nativeSelection: (() => {
+            const selection = window.getSelection()
+            const surfaceOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.('[data-source-text-node-id]')?.dataset.sourceTextNodeId
+            return selection?.anchorNode ? {
+              anchorSurface: surfaceOf(selection.anchorNode),
+              anchorOffset: selection.anchorOffset,
+              focusSurface: surfaceOf(selection.focusNode),
+              focusOffset: selection.focusOffset
+            } : null
+          })()
         })`)
       }))
       setTimeout(() => void captureWhenReady(), 250)

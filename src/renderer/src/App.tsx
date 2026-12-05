@@ -1694,10 +1694,18 @@ export function HeaderFooterView({ control, kind, document, offset, editing, act
     kind === 'header' ? 'HWPX 머리말 편집' : 'HWPX 꼬리말 편집',
     active ? editing?.desiredSelection : undefined
   )
+  // 같은 머리말·꼬리말이 여러 쪽에 되풀이되므로 selection 복원(desiredSelection)은 사용자가 다루는 쪽 칸 하나에만 준다. 창이 OS
+  // focus를 갖지 않으면 element.focus()가 focus event를 보내지 않으므로 focus만으로 정하면 그 쪽이 활성화되지 않아 실행 취소·
+  // 다시 실행 뒤 caret이 어느 칸에도 복원되지 않는다. 그 칸에서 일어난 입력·조합·키·마우스로도 활성 쪽을 정한다.
+  const activate = controlEditing ? onActivate : undefined
   return <><div
     className={`viewer-${kind}`}
     data-header-footer-id={control.id}
-    onFocusCapture={controlEditing ? onActivate : undefined}
+    onFocusCapture={activate}
+    onCompositionStartCapture={activate}
+    onInputCapture={activate}
+    onKeyDownCapture={activate}
+    onMouseUpCapture={activate}
     // 꼬리말은 띠 위 끝에서 시작하되 용지 아래 끝에 붙인 상자의 최소 높이로 둔다. 글이 띠와 아래쪽 여백보다 길면 위로 늘어나 용지
     // 밖(쪽 overflow·PDF 잘림)으로 나가지 않는다.
     style={kind === 'header'
