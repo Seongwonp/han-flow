@@ -8,6 +8,10 @@ import {
   EditingCellStyleRequest,
   EditingCommitRequest,
   EditingDeleteFootnoteRequest,
+  EditingFindRequest,
+  EditingFindResult,
+  EditingReplaceRequest,
+  EditingReplaceResult,
   EditingDeleteTableRowRequest,
   EditingDeleteTableColumnRequest,
   EditingInsertFootnoteRequest,
@@ -187,6 +191,8 @@ const TIMEOUT_KIND: Record<EditingWorkerMethod, keyof EditingEngineTimeouts> = {
   splitTableCell: 'command',
   insertFootnote: 'command',
   deleteFootnote: 'command',
+  findText: 'command',
+  replaceText: 'command',
   refresh: 'command',
   lossPolicy: 'command',
   undo: 'history',
@@ -416,7 +422,7 @@ interface EditingSession {
 }
 
 /** 문서를 바꾸지 않는 요청. 그 밖의 요청은 응답 전까지 dirty일 수 있다고 본다. */
-const READ_ONLY_METHODS: ReadonlySet<EditingWorkerMethod> = new Set(['refresh', 'lossPolicy', 'saveAs'])
+const READ_ONLY_METHODS: ReadonlySet<EditingWorkerMethod> = new Set(['refresh', 'lossPolicy', 'saveAs', 'findText'])
 
 export class EditingSessionManager {
   private readonly sessions = new Map<number, EditingSession>()
@@ -785,6 +791,16 @@ export class EditingSessionManager {
 
   deleteFootnote(senderId: number, request: EditingDeleteFootnoteRequest): Promise<EditingActionResult> {
     return this.action(senderId, request.sessionId, 'deleteFootnote', request)
+  }
+
+  findText(senderId: number, request: EditingFindRequest): Promise<EditingFindResult> {
+    return this.enqueue(senderId, async () =>
+      this.call<EditingFindResult>(this.requireSession(senderId, request.sessionId), 'findText', request)
+    )
+  }
+
+  replaceText(senderId: number, request: EditingReplaceRequest): Promise<EditingReplaceResult> {
+    return this.action(senderId, request.sessionId, 'replaceText', request) as Promise<EditingReplaceResult>
   }
 
   deleteTableRow(senderId: number, request: EditingDeleteTableRowRequest): Promise<EditingActionResult> {

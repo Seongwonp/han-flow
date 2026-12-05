@@ -17,6 +17,8 @@ import { installTextMeasure, loadRhwp, measureFile } from './hwp_to_hwpx_spike.m
 //   node scripts/corpus/real_corpus.mjs measure [--out <report.json>]                        전체 측정(N1 편집 가능 비율)
 //   node scripts/corpus/real_corpus.mjs flow --out <dir> [--hancom] [--kind ..] [--exclude-kind ..]  .hwp 변환 → 한 글자 편집 → 저장
 //     (→ 한/글 열기) 흐름(1단계 첫 완료 기준, scripts/corpus/hwp_flow.mjs). 보고서는 <dir>/hwp_flow.json
+//   node scripts/corpus/real_corpus.mjs replace --out <dir> [--kind ..] [--exclude-kind ..]  가장 흔한 두 글자 낱말 모두 바꾸기 → 저장
+//     → 무손실 비교(1단계 찾아 바꾸기 완료 기준, scripts/corpus/replace_flow.mjs). 보고서는 <dir>/replace_flow.json
 // 종류: 공문·양식·시험지·보고서·표중심·긴문서·기타·미분류
 
 export const REAL_CORPUS_ROOT = resolve(repositoryRoot, 'tests/fixtures/private/real')
@@ -260,7 +262,22 @@ async function main() {
     console.log(`보고서: ${reportPath}`)
     return
   }
-  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>] [--format hwp|hwpx] [--max-kb <크기>] | flow --out <dir> [--hancom] [--kind <종류>] [--exclude-kind <종류>]')
+  if (command === 'replace') {
+    const valuesOf = (flag) => rest.flatMap((value, index) => rest[index - 1] === flag ? [value] : [])
+    const out = valuesOf('--out')[0]
+    if (!out) throw new Error('replace에는 --out <dir>이 필요합니다.')
+    const { runReplaceFlow } = await import('./replace_flow.mjs')
+    const manifest = await readManifest()
+    const documents = filterDocuments(manifest.documents, { kinds: valuesOf('--kind'), excludeKinds: valuesOf('--exclude-kind'), formats: valuesOf('--format'), maxKb: Number(valuesOf('--max-kb')[0]) || undefined })
+    const report = await runReplaceFlow({ documents, root: REAL_CORPUS_ROOT, out, rhwpCore: valuesOf('--core')[0] })
+    const reportPath = join(resolve(out), 'replace_flow.json')
+    await writeFile(reportPath, `${JSON.stringify(report, null, 2)}
+`)
+    console.log(report.summary.line)
+    console.log(`보고서: ${reportPath}`)
+    return
+  }
+  console.log('사용: real_corpus.mjs add <file> --kind <종류> | list | measure [--out <file>] [--core <@rhwp/core 폴더>] [--kind <종류>] [--exclude-kind <종류>] [--format hwp|hwpx] [--max-kb <크기>] | flow --out <dir> [--hancom] [--kind <종류>] [--exclude-kind <종류>] | replace --out <dir> [--kind <종류>] [--exclude-kind <종류>]')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main()

@@ -69,6 +69,8 @@ import type {
   EditingInsertTableRowRequest,
   EditingInsertFootnoteRequest,
   EditingDeleteFootnoteRequest,
+  EditingFindRequest,
+  EditingReplaceRequest,
   EditingParagraphStyleRequest,
   EditingRangeCommitRequest,
   EditingSplitParagraphRequest,
@@ -364,6 +366,14 @@ const RIBBON_E2E_HELPERS = `
   }
 `
 
+function parseReplaceProbe(value: string | undefined): { query: string; replacement: string } | undefined {
+  if (!value) return undefined
+  const parsed = JSON.parse(value) as { query?: unknown; replacement?: unknown }
+  return typeof parsed.query === 'string' && typeof parsed.replacement === 'string'
+    ? { query: parsed.query, replacement: parsed.replacement }
+    : undefined
+}
+
 function captureVisualState(window: BrowserWindow): void {
   const capturePath = testValue('HAN_FLOW_VISUAL_CAPTURE_PATH')
   const stateOutput = testValue('HAN_FLOW_VISUAL_STATE_OUTPUT')
@@ -418,6 +428,8 @@ function captureVisualState(window: BrowserWindow): void {
   const editSurfaceKind = editTarget && editTargetLabels[editTarget] ? editTarget : editCellEnabled ? 'table-cell' : 'paragraph'
   const styleProbeEnabled = testValue('HAN_FLOW_VISUAL_STYLE_PROBE') === '1'
   const tableStructureProbeEnabled = testValue('HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE') === '1'
+  // 찾아 바꾸기 E2E(JSON {query, replacement}): 편집을 시작해 Ctrl+H로 찾기 막대를 열고 모두 바꾸기 → 실행 취소 → 다시 실행.
+  const replaceProbe = parseReplaceProbe(testValue('HAN_FLOW_VISUAL_REPLACE_PROBE'))
   const autoSaveEdit = testValue('HAN_FLOW_VISUAL_AUTO_SAVE') === '1'
   const exitWhenComplete = testValue('HAN_FLOW_VISUAL_EXIT') === '1'
   // 상태를 다 잰 뒤 이 글자를 조합 입력하고 commit 전에 바로 앱을 끝낸다(입력 직후 종료 E2E).
@@ -437,7 +449,7 @@ function captureVisualState(window: BrowserWindow): void {
   let previousSignature = ''
   let stableSamples = 0
   let searchTriggered = !searchQuery
-  let editTriggered = !editText && !tableStructureProbeEnabled && !(editLatencyKeystrokes > 0)
+  let editTriggered = !editText && !tableStructureProbeEnabled && !(editLatencyKeystrokes > 0) && !replaceProbe
   let editProbe: unknown = null
   let hwpConvertTriggered = !hwpConvertEnabled
   let hwpConvertProbe: unknown = null
@@ -540,6 +552,91 @@ function captureVisualState(window: BrowserWindow): void {
         journalsAfterSave = await remainingJournals()
       }
       recoveryProbe = { ...recoveryProbe, journalsAfterSave }
+      setTimeout(() => void captureWhenReady(), 250)
+      return
+    }
+    if (!editTriggered && replaceProbe) {
+      editTriggered = true
+      stableSamples = 0
+      previousSignature = ''
+      editProbe = await window.webContents.executeJavaScript(`(async () => {
+        let phase = 'edit-button'
+        const waitFor = async (predicate, timeout = 30000) => {
+          const started = performance.now()
+          while (performance.now() - started < timeout) {
+            const result = predicate()
+            if (result) return result
+            await new Promise((resolve) => setTimeout(resolve, 25))
+          }
+          throw new Error('찾아 바꾸기 E2E 조건 대기 시간이 초과되었습니다: ' + phase)
+        }
+        ${RIBBON_E2E_HELPERS}
+        const probe = ${JSON.stringify(replaceProbe)}
+        const button = (label) => document.querySelector('[aria-label="' + label + '"]')
+        const status = () => document.querySelector('.viewer-status')?.textContent ?? ''
+        const texts = () => Array.from(document.querySelectorAll('[data-source-text-node-id]')).map((element) => element.textContent ?? '').join('\\u0001')
+        const setInput = (input, value) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        const findState = () => {
+          const element = document.querySelector('[data-search-found]')
+          return element && element.dataset.searching === 'false' ? {
+            found: Number(element.dataset.searchFound),
+            replaceable: Number(element.dataset.searchReplaceable),
+            skipped: Number(element.dataset.searchSkipped)
+          } : undefined
+        }
+        button('HWPX 편집 시작').click()
+        phase = 'editing'
+        await waitFor(() => document.querySelector('.viewer-editing-badge') && document.querySelector('[data-source-text-node-id]'))
+        const original = texts()
+        // 찾아 바꾸기 단축키(Windows·Linux Ctrl+H, macOS ⌘⇧H)로 연다.
+        phase = 'shortcut'
+        const mac = window.api?.platform === 'darwin'
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: mac ? 'H' : 'h', ctrlKey: !mac, metaKey: mac, shiftKey: mac, bubbles: true }))
+        const replaceInput = await waitFor(() => button('바꿀 내용'))
+        setInput(await waitFor(() => button('HWP 문서 검색')), probe.query)
+        phase = 'find'
+        await waitFor(() => findState()?.found > 0 || undefined)
+        const found = findState()
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const highlighted = Boolean(globalThis.CSS?.highlights?.get('han-flow-find-active')?.size)
+        setInput(replaceInput, probe.replacement)
+        phase = 'replace-all'
+        ;(await waitFor(() => !button('모두 바꾸기')?.disabled ? button('모두 바꾸기') : undefined)).click()
+        await waitFor(() => status().includes('바꿈 '))
+        const replaceStatus = status()
+        const counts = replaceStatus.match(/바꿈 (\\d+) · 건너뜀 (\\d+)/)
+        await waitFor(() => findState()?.replaceable === 0 || undefined)
+        const afterFind = findState()
+        const replaced = texts()
+        const replacedVisible = replaced.includes(probe.replacement)
+        phase = 'undo'
+        ;(await revealRibbonControl('실행 취소')).click()
+        await waitFor(() => texts() === original)
+        const undoRestored = texts() === original
+        const undoFind = await waitFor(() => findState()?.replaceable === found.replaceable ? findState() : undefined)
+        phase = 'redo'
+        ;(await revealRibbonControl('다시 실행')).click()
+        await waitFor(() => texts() === replaced)
+        return {
+          mode: 'replace',
+          found,
+          highlighted,
+          replaceStatus,
+          replaced: counts ? Number(counts[1]) : -1,
+          skipped: counts ? Number(counts[2]) : -1,
+          afterFind,
+          replacedVisible,
+          undoRestored,
+          undoFind,
+          redoRestored: texts() === replaced
+        }
+      })()`).catch((reason) => ({
+        mode: 'replace',
+        probeError: reason instanceof Error ? reason.message : String(reason)
+      }))
       setTimeout(() => void captureWhenReady(), 250)
       return
     }
@@ -3204,6 +3301,35 @@ app.whenReady().then(() => {
       throw new EditingOperationError('EDITING_INVALID_REQUEST', 'HWPX 각주·미주 지우기 요청 형식이 올바르지 않습니다.')
     }
     return editingSessions.deleteFootnote(event.sender.id, request as EditingDeleteFootnoteRequest)
+  }))
+
+  ipc.handle('editing:findText', editingIpcHandler(async (event, request: unknown) => {
+    const record = request as Record<string, unknown> | null
+    if (!record || typeof record !== 'object' || typeof record['sessionId'] !== 'string' || typeof record['query'] !== 'string') {
+      throw new EditingOperationError('EDITING_INVALID_REQUEST', 'HWPX 찾기 요청 형식이 올바르지 않습니다.')
+    }
+    return editingSessions.findText(event.sender.id, request as EditingFindRequest)
+  }))
+
+  ipc.handle('editing:replaceText', editingIpcHandler(async (event, request: unknown) => {
+    const record = request as Record<string, unknown> | null
+    const target = record?.['target'] as Record<string, unknown> | undefined
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      !['sessionId', 'transactionId', 'query', 'replacement'].every((key) => typeof record[key] === 'string') ||
+      !Number.isFinite(record['timestamp']) ||
+      (record['mode'] !== 'one' && record['mode'] !== 'all') ||
+      (record['mode'] === 'one' && (
+        !target || typeof target !== 'object' ||
+        typeof target['sectionPath'] !== 'string' ||
+        typeof target['textNodeId'] !== 'string' ||
+        !Number.isSafeInteger(target['from'])
+      ))
+    ) {
+      throw new EditingOperationError('EDITING_INVALID_REQUEST', 'HWPX 바꾸기 요청 형식이 올바르지 않습니다.')
+    }
+    return editingSessions.replaceText(event.sender.id, request as EditingReplaceRequest)
   }))
 
   ipc.handle('editing:splitTableCell', editingIpcHandler(async (event, request: unknown) => {

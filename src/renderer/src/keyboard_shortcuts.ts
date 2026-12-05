@@ -6,6 +6,7 @@ export type ShortcutAction =
   | 'undo'
   | 'redo'
   | 'search'
+  | 'replace'
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
@@ -49,6 +50,8 @@ export function resolveShortcut(event: ShortcutKeyEvent, platform: string): Shor
   if (key === 'z') return event.shiftKey ? 'redo' : 'undo'
   if (key === 'y' && !isMacPlatform(platform) && !event.shiftKey) return 'redo'
   if (key === 'f') return 'search'
+  // 찾아 바꾸기: Windows·Linux Ctrl+H. macOS ⌘H는 앱 가리기라 ⌘⇧H를 쓴다.
+  if (key === 'h' && (isMacPlatform(platform) ? event.shiftKey : !event.shiftKey)) return 'replace'
   if (event.key === '+' || event.key === '=') return 'zoomIn'
   if (event.key === '-') return 'zoomOut'
   if (event.key === '0') return 'zoomReset'

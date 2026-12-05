@@ -137,6 +137,10 @@ const DECORATION_TARGETS = ['header', 'footer']
 // 글자·문단 모양 probe(부분 굵게 run 분할·정렬·크기·색·줄 간격·문단 간격·들여쓰기와 실행 취소·다시 실행)까지 한 뒤 Save As하고
 // 저장본을 다시 열어 글자와 글상자·메모·각주 개수를 확인한다. 표가 든 글상자는 읽기 전용이라 입력 칸이 없어야 한다.
 // footnote는 [각주 넣기]·[각주 지우기]와 그 실행 취소·다시 실행을 거친 뒤 저장해 각주가 하나 늘었는지 본다.
+// 찾아 바꾸기 E2E(createSublistEditHwpx, 2026-12-05): Ctrl+H로 찾기 막대를 열고 '상자'를 모두 바꾼다. 8곳 가운데 표가 든 글상자 안 2곳은
+// 입력 칸이 없어 건너뛴다(찾은 수 = 바꾼 수 + 건너뛴 수). 실행 취소 한 번에 원래 글자, 다시 실행에 바꾼 글자여야 한다.
+const REPLACE_CASE = { query: '상자', replacement: '박스', expected: { found: 8, skipped: 2 } }
+
 const SUBLIST_EDIT_CASES = [
   { id: 'text-box', target: 'text-box', text: '상자고침' },
   { id: 'memo', target: 'memo', text: '메모고침' },
@@ -612,6 +616,7 @@ try {
       })
     })
   }
+  const replaceResult = await verify(sublistEditPath, 500, false, { HAN_FLOW_VERIFY_REPLACE: JSON.stringify(REPLACE_CASE) })
   const noteEditResults = []
   for (const scope of NOTE_EDIT_CASES) {
     const notePath = generator.createNoteEditHwpx(directory, `han-flow-note-edit-${scope.id}.hwpx`, scope.numbering ? { numbering: scope.numbering } : {})
@@ -751,6 +756,7 @@ try {
       editScope(target)?.saveAs?.reopenedPlaceholderCounts?.footnote === 1 && editScope(target)?.saveAs?.reopenedPlaceholderCounts?.endnote === 1
         ? undefined
         : `edit-scope ${target}: 저장본의 각주·미주 번호 표시가 1개씩이 아님`),
+    replaceResult.passed ? undefined : `sublist-edit 찾아 바꾸기: ${replaceResult.failures.join(', ')}`,
     ...sublistEditResults.filter(({ passed }) => !passed).map(({ id, failures: sublistFailures }) => `sublist-edit ${id}: ${sublistFailures.join(', ')}`),
     ...sublistEditResults.filter(({ saveAs }) => !saveAs?.reopenedTextPresent).map(({ id }) => `sublist-edit ${id}: 저장본에 입력 글자가 없음`),
     ...sublistEditResults
@@ -883,6 +889,14 @@ try {
       reopenedTextPresent: saveAs?.reopenedTextPresent,
       reopenedPlaceholderCounts: saveAs?.reopenedPlaceholderCounts
     })),
+    replace: {
+      passed: replaceResult.passed,
+      found: replaceResult.editingProbe?.found,
+      replaced: replaceResult.editingProbe?.replaced,
+      skipped: replaceResult.editingProbe?.skipped,
+      undoRestored: replaceResult.editingProbe?.undoRestored,
+      redoRestored: replaceResult.editingProbe?.redoRestored
+    },
     sublistEdit: sublistEditResults.map(({ id, passed, totalPages, editingProbe, saveAs }) => ({
       id,
       passed,

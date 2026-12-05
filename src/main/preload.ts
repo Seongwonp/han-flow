@@ -4,6 +4,8 @@ import type {
   EditingCellStyleRequest,
   EditingCommitRequest,
   EditingDeleteFootnoteRequest,
+  EditingFindRequest,
+  EditingReplaceRequest,
   EditingDeleteTableRowRequest,
   EditingDeleteTableColumnRequest,
   EditingInsertFootnoteRequest,
@@ -132,6 +134,8 @@ const api = {
     invokeEditing('editing:insertFootnote', request),
   deleteFootnote: (request: EditingDeleteFootnoteRequest) =>
     invokeEditing('editing:deleteFootnote', request),
+  findEditingText: (request: EditingFindRequest) => invokeEditing('editing:findText', request),
+  replaceEditingText: (request: EditingReplaceRequest) => invokeEditing('editing:replaceText', request),
   undoEditing: (sessionId: string) => invokeEditing('editing:undo', sessionId),
   redoEditing: (sessionId: string) => invokeEditing('editing:redo', sessionId),
   refreshEditing: (sessionId: string) => invokeEditing('editing:refresh', sessionId),

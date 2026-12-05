@@ -24,6 +24,8 @@ const editTarget = process.env.HAN_FLOW_VERIFY_EDIT_TARGET
 const noteInsertTarget = NOTE_INSERT_TARGETS.includes(editTarget)
 const styleProbe = process.env.HAN_FLOW_VERIFY_STYLE === '1'
 const tableStructureProbe = process.env.HAN_FLOW_VERIFY_TABLE_STRUCTURE === '1'
+// 찾아 바꾸기 E2E(JSON {query, replacement, expected?: {found, skipped}}): Ctrl+H → 모두 바꾸기 → 실행 취소 → 다시 실행.
+const replaceProbe = process.env.HAN_FLOW_VERIFY_REPLACE ? JSON.parse(process.env.HAN_FLOW_VERIFY_REPLACE) : undefined
 const editSave = process.env.HAN_FLOW_VERIFY_EDIT_SAVE === '1'
 const configuredSaveDestination = process.env.HAN_FLOW_VERIFY_SAVE_DESTINATION
 const closeDirtyAction = process.env.HAN_FLOW_VERIFY_CLOSE_DIRTY_ACTION
@@ -50,6 +52,25 @@ const launchArguments = [
 if (forcedArchitecture && !['arm64', 'x86_64'].includes(forcedArchitecture)) {
   console.error('HAN_FLOW_VERIFY_ARCH는 arm64 또는 x86_64여야 합니다.')
   process.exit(1)
+}
+
+/** 찾아 바꾸기 probe 결과 검사. 찾은 수 = 바꾼 수 + 건너뛴 수, 실행 취소 한 번으로 원래 글자, 다시 실행으로 바꾼 글자. */
+function replaceProbeFailures(probe, expected) {
+  if (!probe) return ['찾아 바꾸기 probe 결과가 없음']
+  if (probe.probeError) return [`찾아 바꾸기 probe 오류: ${probe.probeError}`]
+  return [
+    probe.mode !== 'replace' ? '찾아 바꾸기 probe mode 불일치' : undefined,
+    probe.found?.found !== probe.replaced + probe.skipped ? `찾은 수(${probe.found?.found}) ≠ 바꾼 수(${probe.replaced}) + 건너뛴 수(${probe.skipped})` : undefined,
+    probe.found?.replaceable !== probe.replaced ? `바꿀 수 있던 수(${probe.found?.replaceable})와 바꾼 수(${probe.replaced})가 다름` : undefined,
+    expected?.found !== undefined && probe.found?.found !== expected.found ? `찾은 수 ${probe.found?.found}(기대 ${expected.found})` : undefined,
+    expected?.skipped !== undefined && probe.skipped !== expected.skipped ? `건너뛴 수 ${probe.skipped}(기대 ${expected.skipped})` : undefined,
+    !probe.highlighted ? '지금 찾은 곳 강조가 없음' : undefined,
+    !probe.replacedVisible ? '바꾼 글자가 화면에 없음' : undefined,
+    probe.afterFind?.replaceable !== 0 ? '모두 바꾼 뒤에도 바꿀 곳이 남음' : undefined,
+    !probe.undoRestored ? '모두 바꾸기 실행 취소 한 번으로 원래 글자로 돌아오지 않음' : undefined,
+    probe.undoFind?.found !== probe.found?.found ? '실행 취소 뒤 찾은 수가 처음과 다름' : undefined,
+    !probe.redoRestored ? '모두 바꾸기 다시 실행 결과 불일치' : undefined
+  ].filter(Boolean)
 }
 
 if (editTarget && !EDIT_TARGETS.includes(editTarget)) {
@@ -162,6 +183,7 @@ async function launch(output, userData, options = {}) {
         ...(interactive && editTarget ? { HAN_FLOW_VISUAL_EDIT_TARGET: editTarget } : {}),
         ...(interactive && styleProbe ? { HAN_FLOW_VISUAL_STYLE_PROBE: '1' } : {}),
         ...(interactive && tableStructureProbe ? { HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE: '1' } : {}),
+        ...(interactive && replaceProbe ? { HAN_FLOW_VISUAL_REPLACE_PROBE: JSON.stringify({ query: replaceProbe.query, replacement: replaceProbe.replacement }) } : {}),
         ...(interactive && options.saveDestination ? { HAN_FLOW_EDIT_SAVE_PATH: options.saveDestination } : {}),
         ...(interactive && options.autoSave ? { HAN_FLOW_VISUAL_AUTO_SAVE: '1' } : {}),
         ...(interactive && closeAfterTyping ? { HAN_FLOW_VISUAL_CLOSE_AFTER_TYPING: closeAfterTyping } : {}),
@@ -408,6 +430,7 @@ try {
     styleProbe && !state.editingProbe?.styleProbe?.outdentApplied ? '첫 줄 내어쓰기 style 적용 불일치' : undefined,
     styleProbe && !state.editingProbe?.styleProbe?.indentApplied ? '첫 줄 들여쓰기 style 적용 불일치' : undefined,
     tableStructureProbe && !state.editingProbe ? '표 구조 probe 결과가 없음' : undefined,
+    ...(replaceProbe ? replaceProbeFailures(state.editingProbe, replaceProbe.expected) : []),
     tableStructureProbe && state.editingProbe?.probeError ? `표 구조 probe 오류: ${state.editingProbe.probeError}` : undefined,
     tableStructureProbe && state.editingProbe?.mode !== 'table-structure' ? '표 구조 probe mode 불일치' : undefined,
     tableStructureProbe && !state.editingProbe?.tableTabMarked ? '표 안 caret에서 표 탭 표시가 없거나 탭이 바뀜' : undefined,

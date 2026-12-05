@@ -13,6 +13,11 @@ import {
   EditingInsertTableRowRequest,
   EditingInsertFootnoteRequest,
   EditingDeleteFootnoteRequest,
+  EditingFindRequest,
+  EditingFindResult,
+  EditingReplaceRequest,
+  EditingReplaceResult,
+  MAX_EDITING_FIND_MATCHES,
   EditingParagraphStyleRequest,
   EditingRangeCommitRequest,
   EditingSplitParagraphRequest,
@@ -24,6 +29,14 @@ import {
 import { EditingOperationError } from '../core/editing/editing_error'
 import { editingCapabilities } from '../core/editing/editing_capability'
 import { HwpxEditHistory } from '../core/editing/history'
+import {
+  editableTextNodeIds,
+  findHwpxTextMatches,
+  formatReplaceSummary,
+  planReplaceAll,
+  planReplaceOne,
+  summarizeMatches
+} from '../core/editing/find_replace'
 import type { HwpxSaveLossPolicy } from '../core/editing/loss_policy'
 import { planMergeParagraph, planSplitParagraph } from '../core/editing/paragraph_patch'
 import { parseEndnotePath, planDeleteEndnote, planDeleteFootnote, planInsertEndnote, planInsertFootnote } from '../core/editing/footnote_patch'
@@ -315,6 +328,47 @@ export class EditingEngine {
       ...(await this.project()),
       selection: this.history.selection,
       ...this.status()
+    }
+  }
+
+  /** 지금 문서에서 찾기. 편집 가능 여부는 현재 projection의 입력 칸 판정(`listEditingAnchorContexts`)을 쓴다. */
+  async findText(request: EditingFindRequest): Promise<EditingFindResult> {
+    const ids = editableTextNodeIds(await this.projection.documentFor(this.history.package))
+    const matches = findHwpxTextMatches(this.history.package, ids, request.query)
+    const replaceable = matches.filter((match) => !match.skip)
+    const summary = summarizeMatches(matches, 0)
+    return {
+      found: summary.found,
+      replaceable: replaceable.length,
+      skipped: summary.skipped,
+      reasons: summary.reasons,
+      matches: replaceable.slice(0, MAX_EDITING_FIND_MATCHES).map(({ sectionPath, textNodeId, from, to }) => ({ sectionPath, textNodeId, from, to }))
+    }
+  }
+
+  /** 바꾸기 하나·모두 바꾸기. 모두 바꾸기는 transaction 하나라 실행 취소 한 번으로 되돌아간다. */
+  async replaceText(request: EditingReplaceRequest): Promise<EditingReplaceResult> {
+    const ids = editableTextNodeIds(await this.projection.documentFor(this.history.package))
+    const plan = request.mode === 'all'
+      ? planReplaceAll(this.history.package, ids, request.query, request.replacement)
+      : planReplaceOne(this.history.package, ids, request.query, request.replacement, request.target!)
+    if (!plan.commands.length) {
+      throw new EditingOperationError('EDITING_NOT_APPLICABLE', `바꿀 수 있는 곳이 없습니다. ${formatReplaceSummary(plan.summary)}`)
+    }
+    this.commitTransaction({
+      id: request.transactionId,
+      baseRevision: this.history.package.revision,
+      commands: plan.commands,
+      selectionBefore: plan.selectionBefore,
+      selectionAfter: plan.selectionAfter,
+      inputType: request.mode === 'all' ? 'replaceAll' : 'insertReplacementText',
+      timestamp: request.timestamp
+    })
+    return {
+      ...(await this.project()),
+      selection: this.history.selection,
+      ...this.status(),
+      replace: plan.summary
     }
   }
 

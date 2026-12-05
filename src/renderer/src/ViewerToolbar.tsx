@@ -122,6 +122,25 @@ interface ViewerToolbarProps {
   onDeleteEndnote?: () => void
   /** 각주·미주를 넣을 수 없는 이유 문구(편집 중 caret이 있을 때). */
   noteUnavailableTitle?: string
+  /**
+   * HWPX 편집 문서 찾기 상태. 있으면 찾기 막대가 편집 문서 찾기(바꾸기 포함)로 동작한다. `active`는 바꿀 수 있는 찾은 곳 가운데
+   * 지금 곳(0부터).
+   */
+  editingFind?: { found: number; replaceable: number; skipped: number; active: number; searching: boolean }
+  /** 찾기 막대에 바꾸기 줄을 펼쳤는지. */
+  replaceOpen?: boolean
+  replaceQuery?: string
+  replaceInputRef?: RefObject<HTMLInputElement>
+  onReplaceQueryChange?: (value: string) => void
+  onReplaceOne?: () => void
+  onReplaceAll?: () => void
+  onReplaceOpen?: () => void
+}
+
+/** 편집 문서 찾기 막대의 상태 문구. 예: `2/5 · 찾음 7` */
+export function editingFindStatusText(find: { found: number; replaceable: number; active: number }): string {
+  if (!find.found) return '찾음 0'
+  return `${find.replaceable ? `${find.active + 1}/${find.replaceable}` : '바꿀 곳 0'} · 찾음 ${find.found}`
 }
 
 export function ViewerToolbar(props: ViewerToolbarProps) {
@@ -185,7 +204,15 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
     endnoteDeleteAvailable: endnoteDeleteState = false,
     onInsertEndnote,
     onDeleteEndnote,
-    noteUnavailableTitle
+    noteUnavailableTitle,
+    editingFind,
+    replaceOpen = false,
+    replaceQuery = '',
+    replaceInputRef,
+    onReplaceQueryChange,
+    onReplaceOne,
+    onReplaceAll,
+    onReplaceOpen
   } = props
   const pending = Boolean(editingPending)
   // 입력 칸에 남은 글자나 응답을 기다리는 글자 commit. 실행 취소·저장은 이 글자를 먼저 반영한 뒤 돌므로 이때도 누를 수 있다.
@@ -258,6 +285,10 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
         <button aria-label="각주 지우기" title={footnoteDeleteAvailable ? 'caret이 있는 각주 지우기' : '지울 각주 본문에 caret을 두면 각주를 지울 수 있습니다.'} onMouseDown={keepCaret} onClick={onDeleteFootnote} disabled={!footnoteDeleteAvailable || pending}>각주－</button>
         <button aria-label="미주 넣기" title={endnoteAvailable ? 'caret 자리에 미주 넣기(구역·문서 끝에 모임)' : noteInsertHint} onMouseDown={keepCaret} onClick={onInsertEndnote} disabled={!endnoteAvailable || pending}>미주＋</button>
         <button aria-label="미주 지우기" title={endnoteDeleteAvailable ? 'caret이 있는 미주 지우기' : '지울 미주 본문에 caret을 두면 미주를 지울 수 있습니다.'} onMouseDown={keepCaret} onClick={onDeleteEndnote} disabled={!endnoteDeleteAvailable || pending}>미주－</button>
+      </>)}
+      {!fixedDocument && editing && group('찾기', <>
+        <button aria-label="편집 문서 찾기" title={`찾기 (${shortcutLabel('F', shortcutPlatform)})`} onClick={onSearchOpen} disabled={searchOpen && !replaceOpen}>⌕ 찾기</button>
+        <button aria-label="찾아 바꾸기" title={`찾아 바꾸기 (${shortcutLabel('H', shortcutPlatform, { shift: shortcutPlatform === 'darwin' })})`} onClick={onReplaceOpen} disabled={searchOpen && replaceOpen}>찾아 바꾸기</button>
       </>)}
       {fixedDocument && group('찾기', <button aria-label="검색" title={`찾기 (${shortcutLabel('F', shortcutPlatform)})`} className="viewer-ribbon-wide" onClick={onSearchOpen} disabled={searchOpen}><span className="viewer-ribbon-icon" aria-hidden="true">⌕</span><span>찾기</span></button>)}
     </>,
@@ -353,12 +384,37 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
           />
           <span
             aria-live="polite"
-            data-searching={searching}
+            data-searching={editingFind ? editingFind.searching : searching}
             data-search-pages={searchPageCount}
             data-search-occurrences={searchOccurrences}
-          >{searching ? '검색 중…' : searchQuery.trim() ? `${searchPageCount}쪽 · ${searchOccurrences}건` : ''}</span>
-          <button aria-label="이전 검색 결과" onClick={() => onSearchStep(-1)} disabled={!searchPageCount}>↑</button>
-          <button aria-label="다음 검색 결과" onClick={() => onSearchStep(1)} disabled={!searchPageCount}>↓</button>
+          {...(editingFind ? {
+            'data-search-found': editingFind.found,
+            'data-search-replaceable': editingFind.replaceable,
+            'data-search-skipped': editingFind.skipped
+          } : {})}
+          >{editingFind
+            ? editingFind.searching ? '검색 중…' : searchQuery ? editingFindStatusText(editingFind) : ''
+            : searching ? '검색 중…' : searchQuery.trim() ? `${searchPageCount}쪽 · ${searchOccurrences}건` : ''}</span>
+          <button aria-label="이전 검색 결과" onClick={() => onSearchStep(-1)} disabled={editingFind ? !editingFind.replaceable : !searchPageCount}>↑</button>
+          <button aria-label="다음 검색 결과" onClick={() => onSearchStep(1)} disabled={editingFind ? !editingFind.replaceable : !searchPageCount}>↓</button>
+          {editingFind && replaceOpen && <>
+            <input
+              ref={replaceInputRef}
+              aria-label="바꿀 내용"
+              className="viewer-search-replace"
+              value={replaceQuery}
+              onChange={(event) => onReplaceQueryChange?.(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  onReplaceOne?.()
+                }
+              }}
+              placeholder="바꿀 내용"
+            />
+            <button aria-label="바꾸기" className="viewer-search-text-button" onClick={onReplaceOne} disabled={pending || editingFind.searching || !editingFind.replaceable || replaceQuery === searchQuery}>바꾸기</button>
+            <button aria-label="모두 바꾸기" className="viewer-search-text-button" onClick={onReplaceAll} disabled={pending || editingFind.searching || !editingFind.found || replaceQuery === searchQuery}>모두 바꾸기</button>
+          </>}
           <button aria-label="검색 닫기" onClick={onSearchClose}>×</button>
         </div>}
         {canStartEditing && !editing && (fixedDocument

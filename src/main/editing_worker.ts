@@ -4,6 +4,8 @@ import type {
   EditingCharacterStyleRequest,
   EditingCommitRequest,
   EditingDeleteFootnoteRequest,
+  EditingFindRequest,
+  EditingReplaceRequest,
   EditingDeleteTableColumnRequest,
   EditingDeleteTableRowRequest,
   EditingInsertFootnoteRequest,
@@ -94,6 +96,10 @@ async function dispatch(request: EditingWorkerRequest): Promise<unknown> {
       return requireEngine().insertFootnote(payload as EditingInsertFootnoteRequest)
     case 'deleteFootnote':
       return requireEngine().deleteFootnote(payload as EditingDeleteFootnoteRequest)
+    case 'findText':
+      return requireEngine().findText(payload as EditingFindRequest)
+    case 'replaceText':
+      return requireEngine().replaceText(payload as EditingReplaceRequest)
     case 'undo':
       return requireEngine().undo()
     case 'redo':

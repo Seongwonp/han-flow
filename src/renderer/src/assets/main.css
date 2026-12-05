@@ -19,6 +19,10 @@ button { font: inherit; }
 .viewer-search input { width: 180px; border: 0; outline: 0; font: inherit; color: #202124; background: transparent; }
 .viewer-search span { min-width: 70px; font-size: 11px; text-align: right; white-space: nowrap; }
 .viewer-search button { height: 26px; min-width: 26px; border: 0; }
+.viewer-search input.viewer-search-replace { width: 140px; padding-left: 6px; border-left: 1px solid #d0d4da; }
+.viewer-search .viewer-search-text-button { padding: 0 8px; white-space: nowrap; }
+::highlight(han-flow-find) { background-color: rgba(255, 213, 0, .4); }
+::highlight(han-flow-find-active) { background-color: rgba(255, 140, 0, .7); }
 .viewer-actions .viewer-start-editing { padding: 0 14px; background: #335eea; color: white; border-color: #335eea; }
 .viewer-edit-ribbon { height: 116px; display: flex; flex-direction: column; border-top: 1px solid rgba(0,0,0,.1); background: rgba(252,252,253,.88); -webkit-app-region: no-drag; }
 .viewer-ribbon-tabs { height: 30px; display: flex; align-items: end; padding-left: 72px; border-bottom: 1px solid rgba(0,0,0,.1); }

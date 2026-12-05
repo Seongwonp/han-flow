@@ -6,6 +6,7 @@ import type { ParagraphAlignment } from './style_patch'
 import type { CellBorderType } from './cell_style_patch'
 import type { HwpxSaveLossPolicy } from './loss_policy'
 import type { TableCellSelection } from './table_cell_selection'
+import type { ReplaceSummary } from './find_replace_summary'
 
 export interface EditingHistoryStatus {
   revision: number
@@ -147,6 +148,44 @@ export interface EditingDeleteFootnoteRequest {
   notePath: string
   timestamp: number
 }
+
+/** 편집 문서에서 글자 찾기(`find_replace.ts`). 문서를 바꾸지 않는다. */
+export interface EditingFindRequest {
+  sessionId: string
+  query: string
+}
+
+/** 바꿀 수 있는 찾은 곳 하나(편집 가능한 `hp:t` 하나 안). */
+export interface EditingTextMatch {
+  sectionPath: string
+  textNodeId: string
+  from: number
+  to: number
+}
+
+/** 찾기 결과. `matches`는 바꿀 수 있는 곳만 문서 순서로 담고(`MAX_EDITING_FIND_MATCHES`까지), 수는 전체를 센다. */
+export interface EditingFindResult {
+  found: number
+  replaceable: number
+  skipped: number
+  reasons: ReplaceSummary['reasons']
+  matches: EditingTextMatch[]
+}
+
+export const MAX_EDITING_FIND_MATCHES = 10_000
+
+/** 찾아 바꾸기. `one`은 `target`(지금 찾은 곳) 하나, `all`은 바꿀 수 있는 곳 전부를 transaction 하나로 바꾼다. */
+export interface EditingReplaceRequest {
+  sessionId: string
+  transactionId: string
+  query: string
+  replacement: string
+  mode: 'one' | 'all'
+  target?: { sectionPath: string; textNodeId: string; from: number }
+  timestamp: number
+}
+
+export type EditingReplaceResult = EditingActionResult & { replace: ReplaceSummary }
 
 export interface EditingSplitTableCellRequest {
   sessionId: string

@@ -50,6 +50,8 @@ describe('keyboard shortcuts', () => {
       expect(resolveShortcut(key('Z', { ctrlKey: true, shiftKey: true }), platform)).toBe('redo')
       expect(resolveShortcut(key('y', { ctrlKey: true }), platform)).toBe('redo')
       expect(resolveShortcut(key('f', { ctrlKey: true }), platform)).toBe('search')
+      expect(resolveShortcut(key('h', { ctrlKey: true }), platform)).toBe('replace')
+      expect(resolveShortcut(key('H', { ctrlKey: true, shiftKey: true }), platform)).toBeUndefined()
       expect(resolveShortcut(key('=', { ctrlKey: true }), platform)).toBe('zoomIn')
       expect(resolveShortcut(key('+', { ctrlKey: true, shiftKey: true }), platform)).toBe('zoomIn')
       expect(resolveShortcut(key('-', { ctrlKey: true }), platform)).toBe('zoomOut')
@@ -66,6 +68,9 @@ describe('keyboard shortcuts', () => {
     expect(resolveShortcut(key('z', { metaKey: true }), 'darwin')).toBe('undo')
     expect(resolveShortcut(key('Z', { metaKey: true, shiftKey: true }), 'darwin')).toBe('redo')
     expect(resolveShortcut(key('f', { metaKey: true }), 'darwin')).toBe('search')
+    // ⌘H는 macOS 앱 가리기라 찾아 바꾸기는 ⌘⇧H다.
+    expect(resolveShortcut(key('h', { metaKey: true }), 'darwin')).toBeUndefined()
+    expect(resolveShortcut(key('H', { metaKey: true, shiftKey: true }), 'darwin')).toBe('replace')
     expect(resolveShortcut(key('=', { metaKey: true }), 'darwin')).toBe('zoomIn')
     expect(resolveShortcut(key('y', { metaKey: true }), 'darwin')).toBeUndefined()
     expect(resolveShortcut(key('b', { ctrlKey: true }), 'darwin')).toBeUndefined()

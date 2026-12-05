@@ -33,6 +33,8 @@ export type EditingWorkerMethod =
   | 'splitTableCell'
   | 'insertFootnote'
   | 'deleteFootnote'
+  | 'findText'
+  | 'replaceText'
   | 'undo'
   | 'redo'
   | 'refresh'

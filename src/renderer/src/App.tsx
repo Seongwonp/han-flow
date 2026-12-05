@@ -3,7 +3,9 @@ import { DocumentImportBackgroundError, DocumentImportComplete, DocumentImportRe
 import { BoxSpacing, isObjectPlaceholder, ViewerImage, ViewerParaStyle, paragraphFootnotes, viewerColumnContentWidth, viewerPageFrameAt, viewerSectionPage, ViewerCellStyle, ViewerCharStyle, ViewerContent, ViewerDocument, ViewerFootnoteSettings, ViewerHeaderFooter, ViewerNote, ViewerNoteList, ViewerObjectPlaceholder, ViewerObjectTransform, ViewerPageNumber, ViewerParagraph, ViewerResource, ViewerSection, ViewerSourceAnchor, ViewerTable, ViewerTableCell, ViewerText } from '../../core/document/viewer_document'
 import { FixedPageDescriptor, FixedPageTextLayout } from '../../core/document/fixed_page_document'
 import { applyViewerDocumentPatchIfCurrent } from '../../core/document/viewer_document_patch'
-import { EditingActionResult, EditingResolveDirtyResult, EditingSaveAsDialogResult, EditingStartResult } from '../../core/editing/editing_contract'
+import { EditingActionResult, EditingFindResult, EditingReplaceResult, EditingResolveDirtyResult, EditingSaveAsDialogResult, EditingStartResult } from '../../core/editing/editing_contract'
+import { formatReplaceSummary } from '../../core/editing/find_replace_summary'
+import { clampMatchIndex, clearFindHighlights, pageIndexOfTextNode, paintFindHighlights, revealMatch, stepMatchIndex } from './editing_find'
 import { TextCommitIntent } from '../../core/editing/composition_input'
 import {
   cellParagraphStructure,
@@ -2500,12 +2502,72 @@ export default function App() {
     const offsets = fixedPageOffsets(fixedDocument.pages)
     stage.scrollTo({ top: offsets[result.pageIndex] * zoom, behavior: 'smooth' })
   }, [fixedDocument, searchResults, activeSearchResult, zoom])
-  const openSearch = () => {
-    if (!fixedDocument) return
+  // HWPX 편집 문서 찾아 바꾸기(`find_replace.ts`). 찾기는 편집 worker가 하고, 문서가 바뀔 때마다(revision) 다시 찾는다.
+  const editingFindMode = Boolean(editing && !fixedDocument)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [replaceQuery, setReplaceQuery] = useState('')
+  const [editingFind, setEditingFind] = useState<EditingFindResult | null>(null)
+  const [editingFindSearching, setEditingFindSearching] = useState(false)
+  const [activeEditingMatch, setActiveEditingMatch] = useState(0)
+  const replaceInputRef = useRef<HTMLInputElement>(null)
+  const editingFindSequence = useRef(0)
+  const pendingRevealRef = useRef(false)
+  useEffect(() => {
+    const sequence = ++editingFindSequence.current
+    const sessionId = editing?.sessionId
+    if (!editingFindMode || !searchOpen || !searchQuery || !sessionId) {
+      setEditingFind(null)
+      setEditingFindSearching(false)
+      return
+    }
+    setEditingFindSearching(true)
+    const timeout = setTimeout(() => {
+      void (api().findEditingText({ sessionId, query: searchQuery }) as Promise<EditingFindResult>)
+        .then((result) => {
+          if (editingFindSequence.current !== sequence) return
+          setEditingFind(result)
+          setActiveEditingMatch((current) => clampMatchIndex(result.matches.length, current))
+          setEditingFindSearching(false)
+        })
+        .catch((reason: unknown) => {
+          if (editingFindSequence.current !== sequence) return
+          setEditingFind(null)
+          setEditingFindSearching(false)
+          setEditingStatus(editingErrorStatus('찾기', reason) ?? '찾지 못했습니다.')
+        })
+    }, 120)
+    return () => clearTimeout(timeout)
+  }, [editingFindMode, editing?.sessionId, editing?.revision, searchOpen, searchQuery])
+  useEffect(() => {
+    const host = editingHostRef.current
+    if (!editingFind || !host) {
+      clearFindHighlights()
+      return
+    }
+    paintFindHighlights(host, editingFind.matches, activeEditingMatch)
+    const match = editingFind.matches[activeEditingMatch]
+    if (match && pendingRevealRef.current && revealMatch(host, match)) pendingRevealRef.current = false
+  }, [editingFind, activeEditingMatch, visibleRange, layoutMeasurements, effectiveDocument])
+  useEffect(() => () => clearFindHighlights(), [])
+  /** 지금 찾은 곳을 화면에 보인다. 가상화로 그 쪽을 그리지 않았으면 그 쪽으로 옮긴 뒤 그려지면 보인다. */
+  const revealEditingMatch = (index: number, result = editingFind) => {
+    const match = result?.matches[index]
+    const host = editingHostRef.current
+    if (!match || !host) return
+    if (revealMatch(host, match)) return
+    pendingRevealRef.current = true
+    const pageIndex = pageIndexOfTextNode(pages, match.textNodeId)
+    const stage = stageRef.current
+    if (pageIndex >= 0 && stage) stage.scrollTo({ top: fixedPageOffsets(pageBoxSizes)[pageIndex] * zoom })
+  }
+  const openSearch = (withReplace = false) => {
+    if (!fixedDocument && !editingFindMode) return
     setSearchOpen(true)
+    setReplaceOpen(editingFindMode && withReplace)
     requestAnimationFrame(() => {
-      searchInputRef.current?.focus()
-      searchInputRef.current?.select()
+      const input = withReplace && editingFindMode && searchQuery ? replaceInputRef.current : searchInputRef.current
+      input?.focus()
+      input?.select()
     })
   }
   const closeSearch = () => {
@@ -2513,8 +2575,20 @@ export default function App() {
     setSearchQuery('')
     setSearchResults([])
     setActiveSearchResult(0)
+    setReplaceOpen(false)
+    setEditingFind(null)
+    setActiveEditingMatch(0)
+    clearFindHighlights()
   }
   const stepSearchResult = (direction: number) => {
+    if (editingFindMode) {
+      const count = editingFind?.matches.length ?? 0
+      if (!count) return
+      const next = stepMatchIndex(count, activeEditingMatch, direction)
+      setActiveEditingMatch(next)
+      revealEditingMatch(next)
+      return
+    }
     if (!searchResults.length) return
     setActiveSearchResult((current) => (current + direction + searchResults.length) % searchResults.length)
   }
@@ -3386,6 +3460,45 @@ export default function App() {
   }, [editing?.sessionId, applyEditingResult, recoverEditingFailure])
   const undoEditing = useCallback(() => runHistory('undo'), [runHistory])
   const redoEditing = useCallback(() => runHistory('redo'), [runHistory])
+  // 바꾸기 하나·모두 바꾸기. 입력 칸의 남은 글자를 먼저 반영한다. 결과 selection은 문서에 두지 않는다(입력 칸이 focus를 가져가
+  // 찾기 막대에서 친 Enter가 문서에 들어가지 않게). 실행 취소하면 찾은 글자가 다시 선택된다.
+  const runReplace = useCallback(async (mode: 'one' | 'all') => {
+    if (!editing || !searchQuery || replaceQuery === searchQuery) return
+    const sessionId = editing.sessionId
+    const find = editingFind
+    if (!find) return
+    const target = find.matches[activeEditingMatch]
+    if (mode === 'one' && !target) return
+    if (mode === 'all' && !find.replaceable) {
+      setEditingStatus(formatReplaceSummary({ replaced: 0, skipped: find.skipped, reasons: find.reasons }))
+      return
+    }
+    await editingTransient.current.runAfterInput(async () => {
+      setEditingPending((current) => current + 1)
+      setEditingStatus(mode === 'all' ? '모두 바꾸는 중…' : '바꾸는 중…')
+      try {
+        const result = await api().replaceEditingText({
+          sessionId,
+          transactionId: editingTransient.current.nextTransactionId(`ui-replace-${mode}`),
+          query: searchQuery,
+          replacement: replaceQuery,
+          mode,
+          ...(mode === 'one' ? { target: { sectionPath: target.sectionPath, textNodeId: target.textNodeId, from: target.from } } : {}),
+          timestamp: performance.now()
+        }) as EditingReplaceResult
+        applyEditingResult(result)
+        editingSelectionRef.current = undefined
+        setEditingSelection(undefined)
+        pendingRevealRef.current = mode === 'one'
+        setEditingStatus(formatReplaceSummary(result.replace))
+      } catch (reason) {
+        await recoverEditingFailure(mode === 'all' ? '모두 바꾸기' : '바꾸기', reason)
+      } finally {
+        setEditingPending((current) => Math.max(0, current - 1))
+        requestAnimationFrame(() => replaceInputRef.current?.focus())
+      }
+    })
+  }, [editing?.sessionId, searchQuery, replaceQuery, editingFind, activeEditingMatch, applyEditingResult, recoverEditingFailure])
   const routeNativeHistory = useCallback((direction: HistoryDirection) => {
     if (editingTransient.current.isImeComposing) return
     void runHistory(direction)
@@ -3457,6 +3570,11 @@ export default function App() {
       }
       const action = resolveShortcut(event, shortcutPlatform)
       if (!action) return
+      // 찾기 막대 입력 칸 안의 실행 취소·글자 모양 키는 그 입력 칸 몫이다(문서를 되돌리지 않는다).
+      if (
+        ['undo', 'redo', 'bold', 'italic', 'underline'].includes(action) &&
+        event.target instanceof Element && event.target.closest('.viewer-search')
+      ) return
       if (action === 'bold' && editing && activeStyle && characterStyleAvailable) {
         event.preventDefault()
         void applyCharacterStyle({ bold: !activeStyle.bold })
@@ -3484,9 +3602,9 @@ export default function App() {
         else void undoEditing()
         return
       }
-      if (action === 'search' && fixedDocument) {
+      if ((action === 'search' || action === 'replace') && (fixedDocument || editingFindMode)) {
         event.preventDefault()
-        openSearch()
+        openSearch(action === 'replace')
         return
       }
       if (action === 'zoomIn') { event.preventDefault(); changeZoomAt(stepZoom(zoom, 1)) }
@@ -3498,6 +3616,8 @@ export default function App() {
   }, [
     zoom,
     fixedDocument,
+    editingFindMode,
+    searchQuery,
     searchOpen,
     searchResults.length,
     editing,
@@ -3639,7 +3759,21 @@ export default function App() {
       onSearchQueryChange={setSearchQuery}
       onSearchStep={stepSearchResult}
       onSearchClose={closeSearch}
-      onSearchOpen={openSearch}
+      onSearchOpen={() => openSearch(false)}
+      editingFind={editingFindMode && searchOpen ? {
+        found: editingFind?.found ?? 0,
+        replaceable: editingFind?.replaceable ?? 0,
+        skipped: editingFind?.skipped ?? 0,
+        active: activeEditingMatch,
+        searching: editingFindSearching
+      } : undefined}
+      replaceOpen={replaceOpen}
+      replaceQuery={replaceQuery}
+      replaceInputRef={replaceInputRef}
+      onReplaceQueryChange={setReplaceQuery}
+      onReplaceOne={() => void runReplace('one')}
+      onReplaceAll={() => void runReplace('all')}
+      onReplaceOpen={() => openSearch(true)}
       onStartEditing={() => void startEditing()}
       onZoomStep={(direction) => changeZoomAt(stepZoom(zoom, direction))}
       onZoomReset={() => changeZoomAt(1)}
