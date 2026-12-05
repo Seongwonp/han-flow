@@ -3,8 +3,9 @@ import { DocumentImportBackgroundError, DocumentImportComplete, DocumentImportRe
 import { BoxSpacing, isObjectPlaceholder, ViewerImage, ViewerParaStyle, paragraphFootnotes, viewerColumnContentWidth, viewerPageFrameAt, viewerSectionPage, ViewerCellStyle, ViewerCharStyle, ViewerContent, ViewerDocument, ViewerFootnoteSettings, ViewerHeaderFooter, ViewerNote, ViewerNoteList, ViewerObjectPlaceholder, ViewerObjectTransform, ViewerPageNumber, ViewerParagraph, ViewerResource, ViewerSection, ViewerSourceAnchor, ViewerTable, ViewerTableCell, ViewerText } from '../../core/document/viewer_document'
 import { FixedPageDescriptor, FixedPageTextLayout } from '../../core/document/fixed_page_document'
 import { applyViewerDocumentPatchIfCurrent } from '../../core/document/viewer_document_patch'
-import { EditingActionResult, EditingFindResult, EditingReplaceResult, EditingResolveDirtyResult, EditingSaveAsDialogResult, EditingStartResult } from '../../core/editing/editing_contract'
+import { EditingActionResult, EditingCharacterStyleResult, EditingFindResult, EditingReplaceResult, EditingResolveDirtyResult, EditingSaveAsDialogResult, EditingStartResult } from '../../core/editing/editing_contract'
 import { formatReplaceSummary } from '../../core/editing/find_replace_summary'
+import { formatCharacterStyleSkips } from '../../core/editing/character_style_summary'
 import { clampMatchIndex, clearFindHighlights, pageIndexOfTextNode, paintFindHighlights, revealMatch, stepMatchIndex } from './editing_find'
 import { TextCommitIntent } from '../../core/editing/composition_input'
 import {
@@ -2869,7 +2870,7 @@ export default function App() {
       setEditingPending((current) => current + 1)
       setEditingStatus('글자 모양 반영 중…')
       try {
-        applyEditingResult(await api().applyCharacterStyle({
+        const result = await api().applyCharacterStyle({
           sessionId,
           transactionId: editingTransient.current.nextTransactionId('ui-style'),
           sectionPath: selection.sectionPath,
@@ -2877,8 +2878,11 @@ export default function App() {
           selection,
           ...style,
           timestamp: performance.now()
-        }) as EditingActionResult)
-        setEditingStatus(
+        }) as EditingCharacterStyleResult
+        applyEditingResult(result)
+        // 여러 run·문단 범위에서 건너뛴 run(표·개체 문단 등)이 있으면 사유를 덧붙인다.
+        const skips = result.characterStyle ? formatCharacterStyleSkips(result.characterStyle) : ''
+        const label = (
           style.bold !== undefined
             ? style.bold ? '굵게 적용' : '굵게 해제'
             : style.italic !== undefined
@@ -2893,6 +2897,7 @@ export default function App() {
                 ? '글자 색상 적용'
                 : '문서 글꼴 적용'
         )
+        setEditingStatus(skips ? `${label} · ${skips}` : label)
       } catch (reason) {
         await recoverEditingFailure('글자 모양', reason)
       } finally {

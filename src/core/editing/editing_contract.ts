@@ -7,6 +7,7 @@ import type { CellBorderType } from './cell_style_patch'
 import type { HwpxSaveLossPolicy } from './loss_policy'
 import type { TableCellSelection } from './table_cell_selection'
 import type { ReplaceSummary } from './find_replace_summary'
+import type { CharacterStyleSummary } from './character_style_summary'
 
 export interface EditingHistoryStatus {
   revision: number
@@ -186,6 +187,9 @@ export interface EditingReplaceRequest {
 }
 
 export type EditingReplaceResult = EditingActionResult & { replace: ReplaceSummary }
+
+/** 글자 모양 결과. 여러 run·문단 범위(`character_style_range.ts`)면 적용·건너뛴 run 요약이 붙는다. */
+export type EditingCharacterStyleResult = EditingActionResult & { characterStyle?: CharacterStyleSummary }
 
 export interface EditingSplitTableCellRequest {
   sessionId: string

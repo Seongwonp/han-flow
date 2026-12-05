@@ -153,7 +153,7 @@ describe('편집 capability', () => {
     })
   })
 
-  test('같은 source run 선택만 현재 글자 모양 범위로 허용한다', () => {
+  test('여러 source run 선택도 글자 모양 범위로 허용한다', () => {
     const selection = {
       sectionPath: 'Contents/section0.xml',
       anchorTextNodeId: 'Contents/section0.xml#hp:t:1',
@@ -165,10 +165,7 @@ describe('편집 capability', () => {
     expect(characterStyleCapability({
       ...selection,
       focusTextNodeId: 'Contents/section0.xml#hp:t:2'
-    })).toEqual({
-      available: false,
-      reason: 'MULTI_RUN_SELECTION'
-    })
+    })).toEqual({ available: true })
   })
 
   test('최상위 문단과 표 셀 text를 분리하고 병합·머리글·여러 run 셀은 text 전용으로, 나뉜 셀 조각은 제외한다', () => {
@@ -205,12 +202,12 @@ describe('편집 capability', () => {
     expect(capability.paragraphStyle).toEqual({ available: true })
   })
 
-  test('표 셀의 글자 모양은 같은 run, 문단 모양은 같은 문단 선택에서만 연다', () => {
+  test('표 셀의 글자 모양은 같은 셀 안 여러 run·문단, 문단 모양은 같은 문단 선택에서만 연다', () => {
     const acrossRuns = editingCapabilities(document, selection(9, 0, 10, 0))
-    expect(acrossRuns.characterStyle).toEqual({ available: false, reason: 'MULTI_RUN_SELECTION' })
+    expect(acrossRuns.characterStyle).toEqual({ available: true })
     expect(acrossRuns.paragraphStyle).toEqual({ available: true })
     const acrossParagraphs = editingCapabilities(document, selection(4, 0, 5, 1))
-    expect(acrossParagraphs.characterStyle).toEqual({ available: false, reason: 'MULTI_RUN_SELECTION' })
+    expect(acrossParagraphs.characterStyle).toEqual({ available: true })
     expect(acrossParagraphs.paragraphStyle).toEqual({ available: false, reason: 'MULTI_PARAGRAPH_SELECTION' })
   })
 
@@ -222,13 +219,10 @@ describe('편집 capability', () => {
     })
   })
 
-  test('같은 문단 여러 run은 텍스트·문단 모양만 허용하고 글자 모양·구조 편집은 제한한다', () => {
+  test('같은 문단 여러 run은 텍스트·글자·문단 모양을 허용하고 구조 편집은 제한한다', () => {
     const capability = editingCapabilities(document, selection(0, 1, 1, 1))
     expect(capability.text.available).toBe(true)
-    expect(capability.characterStyle).toEqual({
-      available: false,
-      reason: 'MULTI_RUN_SELECTION'
-    })
+    expect(capability.characterStyle).toEqual({ available: true })
     expect(capability.paragraphStyle.available).toBe(true)
     expect(capability.paragraphStructure.available).toBe(false)
   })

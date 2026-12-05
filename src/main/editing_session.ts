@@ -5,6 +5,7 @@ import { Worker, type ResourceLimits } from 'worker_threads'
 import {
   EditingActionResult,
   EditingCharacterStyleRequest,
+  EditingCharacterStyleResult,
   EditingCellStyleRequest,
   EditingCommitRequest,
   EditingDeleteFootnoteRequest,
@@ -755,8 +756,8 @@ export class EditingSessionManager {
   applyCharacterStyle(
     senderId: number,
     request: EditingCharacterStyleRequest
-  ): Promise<EditingActionResult> {
-    return this.action(senderId, request.sessionId, 'applyCharacterStyle', request)
+  ): Promise<EditingCharacterStyleResult> {
+    return this.action(senderId, request.sessionId, 'applyCharacterStyle', request) as Promise<EditingCharacterStyleResult>
   }
 
   applyParagraphStyle(

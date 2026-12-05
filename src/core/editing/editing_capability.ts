@@ -662,7 +662,8 @@ export function editingCapabilities(
     if (!topLevel && !tableCell && !sublist && !memo) return unavailable('TABLE_CELL_STRUCTURE')
     if (tableParagraph) return unavailable('TABLE_PARAGRAPH')
     if (emptyParagraph) return unavailable('EMPTY_PARAGRAPH')
-    return sameRun ? { available: true } : unavailable('MULTI_RUN_SELECTION')
+    // 같은 범위 scope 안 여러 run·문단도 연다. 사이 표·개체 문단 글자는 편집 코어가 건너뛰고 요약에 센다(`character_style_range.ts`).
+    return { available: true }
   }
   const paragraphStyle = (): EditingCapabilityState => {
     if (!topLevel && !tableCell && !sublist && !memo) return unavailable('TABLE_CELL_STRUCTURE')
@@ -704,9 +705,7 @@ export function editingCapabilities(
 export function characterStyleCapability(
   selection: EditorSelection | undefined
 ): EditingCapabilityState {
+  // 여러 run·문단 범위도 받는다(구조·scope 검사는 `editingCapabilities`와 편집 코어가 한다).
   if (!selection) return unavailable('NO_SELECTION')
-  if (selection.anchorTextNodeId !== selection.focusTextNodeId) {
-    return unavailable('MULTI_RUN_SELECTION')
-  }
   return { available: true }
 }

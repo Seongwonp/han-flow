@@ -198,6 +198,24 @@ function locateTextStyleContext(
   return { tree, textNode, run, paragraph, ...(splitAroundSiblings ? { splitAroundSiblings } : {}) }
 }
 
+/**
+ * 이 `hp:t`에 글자 모양을 바로 적용할 수 없으면 그 사유(오류 message), 할 수 있으면 undefined. 여러 run 범위 계획
+ * (`character_style_range.ts`)이 `applyCharacterStyleCommand`와 같은 규칙으로 건너뛸 run을 미리 고른다.
+ */
+export function characterStyleTargetIssue(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  textNodeId: string
+): string | undefined {
+  try {
+    locateTextStyleContext(sourcePackage, sectionPath, textNodeId, 'character')
+    return undefined
+  } catch (error) {
+    if (error instanceof HwpxEditConflictError) return error.message
+    throw error
+  }
+}
+
 const STYLE_SCOPE_MESSAGE =
   '글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.'
 
@@ -567,35 +585,11 @@ interface StagedStyle {
  */
 function stageStyleDefinition(
   sourcePackage: HwpxSourcePackage,
-  options: {
-    sectionPath: string
-    textNodeId: string
-    target: 'character' | 'paragraph'
-    collectionName: 'hh:charProperties' | 'hh:paraProperties'
-    definitionName: 'hh:charPr' | 'hh:paraPr'
-    referenceAttribute: 'charPrIDRef' | 'paraPrIDRef'
-    mutate: (draft: DefinitionDraft) => void
-  }
+  options: StyleDefinitionOptions
 ): StagedStyle | undefined {
-  const context = locateTextStyleContext(sourcePackage, options.sectionPath, options.textNodeId, options.target)
-  const sectionTree = context.tree
-  const referenceElement = referenceElementOf(context, options.target)
-  const referenceTag = elementOpenTag(sectionTree, referenceElement)
-  const currentId = getSourceAttribute(sectionTree, referenceElement, options.referenceAttribute)
-  if (currentId === undefined) {
-    throw new HwpxEditConflictError(`${options.referenceAttribute}가 없는 문단은 아직 편집할 수 없습니다.`)
-  }
-
-  const headerTree = packageEntryTree(sourcePackage, HEADER_PATH)
-  const collection = styleCollection(headerTree, options.collectionName, options.definitionName)
-  const base = collection.definitions.find((definition) => definition.id === currentId)
-  if (!base) {
-    throw new HwpxEditConflictError(`${options.definitionName} reference를 찾을 수 없습니다: ${currentId}`)
-  }
-  const draft = createDraft(serializeSourceNode(headerTree, base.element))
-  options.mutate(draft)
-  const mutatedSignature = definitionSignature(serializeSourceTree(draft.tree))
-  if (mutatedSignature === storedDefinitionSignature(headerTree, base.element)) return undefined
+  const drafted = draftStyleDefinition(sourcePackage, options)
+  if (drafted.unchanged) return undefined
+  const { context, sectionTree, referenceElement, referenceTag, headerTree, collection, draft, mutatedSignature } = drafted
 
   const equivalent = collection.definitions.find(
     (definition) => storedDefinitionSignature(headerTree, definition.element) === mutatedSignature
@@ -638,6 +632,66 @@ function stageStyleDefinition(
     nextReferenceTag,
     headerMutation
   }
+}
+
+interface StyleDefinitionOptions {
+  sectionPath: string
+  textNodeId: string
+  target: 'character' | 'paragraph'
+  collectionName: 'hh:charProperties' | 'hh:paraProperties'
+  definitionName: 'hh:charPr' | 'hh:paraPr'
+  referenceAttribute: 'charPrIDRef' | 'paraPrIDRef'
+  mutate: (draft: DefinitionDraft) => void
+}
+
+/** 원본 definition을 복제해 `mutate`로 고친 결과. tree는 건드리지 않는다. 바뀔 것이 없으면 `unchanged`. */
+function draftStyleDefinition(sourcePackage: HwpxSourcePackage, options: StyleDefinitionOptions) {
+  const context = locateTextStyleContext(sourcePackage, options.sectionPath, options.textNodeId, options.target)
+  const sectionTree = context.tree
+  const referenceElement = referenceElementOf(context, options.target)
+  const referenceTag = elementOpenTag(sectionTree, referenceElement)
+  const currentId = getSourceAttribute(sectionTree, referenceElement, options.referenceAttribute)
+  if (currentId === undefined) {
+    throw new HwpxEditConflictError(`${options.referenceAttribute}가 없는 문단은 아직 편집할 수 없습니다.`)
+  }
+
+  const headerTree = packageEntryTree(sourcePackage, HEADER_PATH)
+  const collection = styleCollection(headerTree, options.collectionName, options.definitionName)
+  const base = collection.definitions.find((definition) => definition.id === currentId)
+  if (!base) {
+    throw new HwpxEditConflictError(`${options.definitionName} reference를 찾을 수 없습니다: ${currentId}`)
+  }
+  const draft = createDraft(serializeSourceNode(headerTree, base.element))
+  options.mutate(draft)
+  const mutatedSignature = definitionSignature(serializeSourceTree(draft.tree))
+  const unchanged = mutatedSignature === storedDefinitionSignature(headerTree, base.element)
+  return { context, sectionTree, referenceElement, referenceTag, headerTree, collection, draft, mutatedSignature, unchanged }
+}
+
+function characterStyleOptions(command: ApplyCharacterStyleCommand): StyleDefinitionOptions {
+  return {
+    ...command,
+    target: 'character',
+    collectionName: 'hh:charProperties',
+    definitionName: 'hh:charPr',
+    referenceAttribute: 'charPrIDRef',
+    mutate: (draft) => {
+      if (command.italic !== undefined) setEmptyCharacterChild(draft, 'italic', command.italic)
+      if (command.bold !== undefined) setEmptyCharacterChild(draft, 'bold', command.bold)
+      if (command.underline !== undefined) setLineDecoration(draft, 'underline', command.underline)
+      if (command.strikeout !== undefined) setLineDecoration(draft, 'strikeout', command.strikeout)
+      setCharacterStyleAttributes(draft, command)
+      setCharacterFontRef(draft, command.fontId)
+    }
+  }
+}
+
+/**
+ * 이 command가 그 `hp:t`의 글자 모양을 실제로 바꾸는지(이미 같은 모양이면 false). package·tree를 바꾸지 않는다. 여러 run 범위
+ * 계획이 분할 여부(뒤 `hp:t` 순번)를 미리 알 때 쓴다. 대상 검사는 `applyCharacterStyleCommand`와 같다.
+ */
+export function characterStyleChanges(sourcePackage: HwpxSourcePackage, command: ApplyCharacterStyleCommand): boolean {
+  return !draftStyleDefinition(sourcePackage, characterStyleOptions(command)).unchanged
 }
 
 export function applyCharacterStyleCommand(
@@ -702,21 +756,7 @@ export function applyCharacterStyleCommand(
   }
   if (from > to) throw new HwpxEditConflictError('글자 style 범위의 시작이 끝보다 큽니다.')
 
-  const staged = stageStyleDefinition(sourcePackage, {
-    ...command,
-    target: 'character',
-    collectionName: 'hh:charProperties',
-    definitionName: 'hh:charPr',
-    referenceAttribute: 'charPrIDRef',
-    mutate: (draft) => {
-      if (command.italic !== undefined) setEmptyCharacterChild(draft, 'italic', command.italic)
-      if (command.bold !== undefined) setEmptyCharacterChild(draft, 'bold', command.bold)
-      if (command.underline !== undefined) setLineDecoration(draft, 'underline', command.underline)
-      if (command.strikeout !== undefined) setLineDecoration(draft, 'strikeout', command.strikeout)
-      setCharacterStyleAttributes(draft, command)
-      setCharacterFontRef(draft, command.fontId)
-    }
-  })
+  const staged = stageStyleDefinition(sourcePackage, characterStyleOptions(command))
   if (!staged) return noChange(sourcePackage)
   const { context, trees } = staged
   const sectionTree = context.tree

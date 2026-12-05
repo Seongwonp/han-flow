@@ -3,6 +3,7 @@ import { open } from 'fs/promises'
 import {
   EditingActionResult,
   EditingCharacterStyleRequest,
+  EditingCharacterStyleResult,
   EditingCellStyleRequest,
   EditingCommitRequest,
   EditingDeleteTableRowRequest,
@@ -42,6 +43,7 @@ import { planMergeParagraph, planSplitParagraph } from '../core/editing/paragrap
 import { parseEndnotePath, planDeleteEndnote, planDeleteFootnote, planInsertEndnote, planInsertFootnote } from '../core/editing/footnote_patch'
 import { saveHwpxAs } from '../core/editing/save_as'
 import { planReplaceSelection } from '../core/editing/range_edit'
+import { planCharacterStyleSelection } from '../core/editing/character_style_range'
 import {
   planDeleteTableColumn,
   planDeleteTableRow,
@@ -414,15 +416,54 @@ export class EditingEngine {
     }
   }
 
-  async applyCharacterStyle(request: EditingCharacterStyleRequest): Promise<EditingActionResult> {
-    if (
-      request.selection.anchorTextNodeId !== request.selection.focusTextNodeId ||
-      request.selection.anchorTextNodeId !== request.textNodeId
-    ) {
-      throw new EditingOperationError(
-        'EDITING_UNSUPPORTED',
-        '여러 글자 run에 걸친 style 적용은 아직 지원하지 않습니다.'
-      )
+  async applyCharacterStyle(request: EditingCharacterStyleRequest): Promise<EditingCharacterStyleResult> {
+    const inputType =
+      request.bold !== undefined
+        ? 'formatBold'
+        : request.italic !== undefined
+          ? 'formatItalic'
+          : request.underline !== undefined
+            ? 'formatUnderline'
+            : request.strikeout !== undefined
+              ? 'formatStrikeThrough'
+              : request.height !== undefined
+                ? 'formatFontSize'
+                : request.color !== undefined
+                  ? 'formatFontColor'
+                  : 'formatFontName'
+    if (request.selection.anchorTextNodeId !== request.selection.focusTextNodeId) {
+      // 여러 run·문단 범위: `hp:t`마다 글자 모양 command 하나, transaction 하나(실행 취소 한 번).
+      if (request.selection.sectionPath !== request.sectionPath) {
+        throw new EditingOperationError('EDITING_INVALID_REQUEST', '글자 style 요청의 구역이 selection과 다릅니다.')
+      }
+      const ids = editableTextNodeIds(await this.projection.documentFor(this.history.package))
+      const plan = planCharacterStyleSelection(this.history.package, request.selection, {
+        bold: request.bold,
+        italic: request.italic,
+        underline: request.underline,
+        strikeout: request.strikeout,
+        height: request.height,
+        color: request.color,
+        fontId: request.fontId
+      }, ids)
+      this.commitTransaction({
+        id: request.transactionId,
+        baseRevision: this.history.package.revision,
+        commands: plan.commands,
+        selectionBefore: { ...request.selection },
+        selectionAfter: plan.selectionAfter,
+        inputType,
+        timestamp: request.timestamp
+      })
+      return {
+        ...(await this.project()),
+        selection: this.history.selection,
+        ...this.status(),
+        characterStyle: plan.summary
+      }
+    }
+    if (request.selection.anchorTextNodeId !== request.textNodeId) {
+      throw new EditingOperationError('EDITING_INVALID_REQUEST', '글자 style 기준 위치가 selection과 다릅니다.')
     }
     const from = Math.min(request.selection.anchorOffset, request.selection.focusOffset)
     const to = Math.max(request.selection.anchorOffset, request.selection.focusOffset)
@@ -465,20 +506,7 @@ export class EditingEngine {
       ],
       selectionBefore: { ...request.selection },
       selectionAfter: splitSelection,
-      inputType:
-        request.bold !== undefined
-          ? 'formatBold'
-          : request.italic !== undefined
-            ? 'formatItalic'
-            : request.underline !== undefined
-              ? 'formatUnderline'
-              : request.strikeout !== undefined
-                ? 'formatStrikeThrough'
-          : request.height !== undefined
-            ? 'formatFontSize'
-            : request.color !== undefined
-              ? 'formatFontColor'
-              : 'formatFontName',
+      inputType,
       timestamp: request.timestamp
     }
     this.commitTransaction(transaction)
