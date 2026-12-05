@@ -203,7 +203,7 @@ describe('표 셀 안 글자·문단 모양', () => {
     expect(history.package.readEntry(sectionPath).toString('utf8')).toBe(xml)
   })
 
-  test('셀 안에 다시 든 표(안쪽 표)의 문단도 글자·문단 모양을 바꾸고, 구조 command는 열지 않는다', async () => {
+  test('셀 안에 다시 든 표(안쪽 표)의 문단도 글자·문단 모양을 바꾸고, 셀 구조 command는 열지 않는다', async () => {
     const { source, anchor, section, header } = await open()
     const inner = anchor('안쪽')
     const history = new HwpxEditHistory(source)
@@ -226,13 +226,13 @@ describe('표 셀 안 글자·문단 모양', () => {
       italic: true
     }).changed).toBe(true)
 
-    // capability는 안쪽 표 셀 글자를 글자·글자 모양·문단 모양만 열고 문단 나눔·셀 모양은 막는다.
+    // capability는 안쪽 표 셀 글자에 글자·글자 모양·문단 모양과 문단 나눔(2단계 A1)을 열고 셀 모양은 막는다.
     const document = await decodeViewerDocument(source)
     const capability = editingCapabilities(document, caret(inner.textNodeId, 0))
     expect(capability.text).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: true })
     expect(capability.paragraphStyle).toEqual({ available: true })
-    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    expect(capability.paragraphStructure).toEqual({ available: true })
     expect(capability.cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
     expect(capability.focus).toMatchObject({ structure: 'TABLE_CELL_TEXT', cellStructureEditable: false, text: '안쪽' })
   })

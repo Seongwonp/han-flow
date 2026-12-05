@@ -109,22 +109,15 @@ function locateParagraph(
   }
   const scope = paragraph.parent
   // 각주·미주·머리말·꼬리말·글자만 든 글상자 문단은 같은 subList 안 문단끼리만 나누고 합친다(문단 구조 규칙은 본문과 같다).
+  // 표 셀 문단은 가장 가까운 `hp:tc`의 `hp:subList` 안 문단끼리만 나누고 합친다. 병합·머리글 셀과 셀 안에 다시 든 표(깊이 무관)의
+  // 셀도 받는다(2단계 A1~A2). 나눔·병합은 셀 `hp:cellAddr`·`hp:cellSpan`·`hp:cellSz`를 건드리지 않으므로 주소 계산이 없다.
   if (scope.name === 'hp:subList' && !isStructureSubList(scope)) {
     const cell = nearestSourceAncestor(paragraph, 'hp:tc')
-    const cellSpan = cell?.children.find(
-      (child): child is SourceElement => child.kind === 'element' && child.name === 'hp:cellSpan'
-    )
-    if (
-      !cell ||
-      scope.parent !== cell ||
-      getSourceAttribute(tree, cell, 'header') === '1' ||
-      Number((cellSpan && getSourceAttribute(tree, cellSpan, 'rowSpan')) ?? '1') !== 1 ||
-      Number((cellSpan && getSourceAttribute(tree, cellSpan, 'colSpan')) ?? '1') !== 1
-    ) {
-      throw new HwpxEditConflictError('병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다.')
+    if (!cell || scope.parent !== cell) {
+      throw new HwpxEditConflictError('표 셀 문단이나 글자만 든 글상자 문단만 구조를 편집할 수 있습니다.')
     }
   } else if (scope.name !== 'hs:sec' && scope.name !== 'hp:subList') {
-    throw new HwpxEditConflictError('최상위 문단, 일반 표 body cell 문단, 각주·미주·머리말·꼬리말·글상자 문단만 구조를 편집할 수 있습니다.')
+    throw new HwpxEditConflictError('최상위 문단, 표 셀 문단, 각주·미주·머리말·꼬리말·글상자 문단만 구조를 편집할 수 있습니다.')
   }
   return { tree, textNode, run, paragraph, scope }
 }

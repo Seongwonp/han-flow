@@ -13,6 +13,7 @@ import { listHwpxTextAnchors } from '../../src/core/editing/text_patch'
 import { EditTransaction } from '../../src/core/editing/transaction'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { createRoundTripHwpx } from '../fixtures/public/create_synthetic_hwpx'
+import { CELL_STRUCTURE_SECTION, cellSubListBounds, openCellStructureSource } from './cell_structure_fixture'
 
 describe('HWPX paragraph split', () => {
   const directory = mkdtempSync(join(tmpdir(), 'han-flow-paragraph-split-'))
@@ -387,5 +388,75 @@ describe('HWPX paragraph split', () => {
       focusTextNodeId: otherCell.textNodeId,
       focusOffset: 1
     }, '차단')).toThrow('서로 다른 문단 구조나 표 cell')
+  })
+})
+
+describe('표 셀 문단 Enter(2단계 A1~A3): 안쪽 표·병합·여러 run 셀', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'han-flow-cell-paragraph-'))
+  const fixture = createRoundTripHwpx(directory)
+  const sectionPath = CELL_STRUCTURE_SECTION
+
+  afterAll(() => rmSync(directory, { recursive: true, force: true }))
+
+  const anchorText = (source: HwpxSourcePackage, text: string) => {
+    const found = listHwpxTextAnchors(source, sectionPath).find((candidate) => candidate.text === text)
+    if (!found) throw new Error(`anchor가 없습니다: ${text}`)
+    return found
+  }
+
+  test.each([
+    ['깊이 2 안쪽 표 셀', '깊은 하나', 2],
+    ['colSpan 병합 셀', '가로 병합', 2]
+  ])('%s 문단을 나누고 합치며 셀 subList 밖 bytes는 그대로, undo는 원래 bytes다', async (_label, text, offset) => {
+    const source = await openCellStructureSource(fixture)
+    const original = source.readEntry(sectionPath)
+    const anchor = anchorText(source, text)
+    const selection = createEditorSelection(sectionPath, anchor.textNodeId, offset)
+    const split = planSplitParagraph(source, selection)
+    const { prefix, suffix } = cellSubListBounds(original.toString('utf8'), split.command.expectedFragment)
+    const history = new HwpxEditHistory(source)
+    history.setSelection(selection)
+    history.commit({
+      id: 'split', baseRevision: source.revision, commands: [split.command], selectionBefore: selection,
+      selectionAfter: split.selectionAfter, inputType: 'insertParagraph', timestamp: 1
+    })
+    const edited = history.package.readEntry(sectionPath).toString('utf8')
+    expect(edited.startsWith(prefix) && edited.endsWith(suffix)).toBe(true)
+    // 새 문단 caret은 앞쪽 글자 칸 바로 뒤 ordinal이고, 새로 만든 문단에는 줄 배치 cache를 쓰지 않는다.
+    expect(split.selectionAfter).toEqual(createEditorSelection(sectionPath, `${sectionPath}#hp:t:${anchor.ordinal + 1}`, 0))
+    expect(split.command.replacementFragment).not.toContain('hp:linesegarray')
+    expect(listHwpxTextAnchors(history.package, sectionPath)
+      .find((candidate) => candidate.textNodeId === split.selectionAfter.focusTextNodeId)?.text).toBe(text.slice(offset))
+
+    const merge = planMergeParagraph(history.package, split.selectionAfter, 'previous')
+    history.commit({
+      id: 'merge', baseRevision: history.package.revision, commands: [merge.command], selectionBefore: split.selectionAfter,
+      selectionAfter: merge.selectionAfter, inputType: 'deleteContentBackward', timestamp: 2
+    })
+    const merged = history.package.readEntry(sectionPath).toString('utf8')
+    expect(merged.startsWith(prefix) && merged.endsWith(suffix)).toBe(true)
+    expect(history.undo()?.selection).toEqual(split.selectionAfter)
+    expect(history.undo()?.selection).toEqual(selection)
+    expect(history.package.readEntry(sectionPath)).toEqual(original)
+  })
+
+  test('여러 run 셀 문단을 caret run에서 나누고 앞뒤 run 서식을 지킨다', async () => {
+    const source = await openCellStructureSource(fixture)
+    const anchor = anchorText(source, '뒤')
+    const split = planSplitParagraph(source, createEditorSelection(sectionPath, anchor.textNodeId, 1))
+    expect(split.command.replacementFragment).toBe(
+      '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t></hp:run><hp:run charPrIDRef="1"><hp:t>뒤</hp:t></hp:run></hp:p>' +
+      '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="1"><hp:t></hp:t></hp:run></hp:p>'
+    )
+    expect(split.selectionAfter.focusTextNodeId).toBe(`${sectionPath}#hp:t:${anchor.ordinal + 1}`)
+    const result = applyReplaceParagraphFragmentCommand(source, split.command)
+    expect(applyReplaceParagraphFragmentCommand(result.package, result.inverse).package.readEntry(sectionPath))
+      .toEqual(source.readEntry(sectionPath))
+  })
+
+  test('개체가 든 셀 문단은 나누지 않고, 이웃 일반 문단은 개체 문단과 합치지 않는다', async () => {
+    const source = await openCellStructureSource(fixture)
+    expect(() => planSplitParagraph(source, createEditorSelection(sectionPath, anchorText(source, '식').textNodeId, 0))).toThrow()
+    expect(() => planMergeParagraph(source, createEditorSelection(sectionPath, anchorText(source, '끝').textNodeId, 0), 'previous')).toThrow()
   })
 })

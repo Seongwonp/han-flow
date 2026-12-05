@@ -14,7 +14,7 @@ import { applyReplaceTextCommand } from '../../src/core/editing/text_patch'
 import { EditorSelection } from '../../src/core/editing/transaction'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
-import { ParagraphView } from '../../src/renderer/src/App'
+import { ParagraphView, TableView } from '../../src/renderer/src/App'
 import { editingCapabilityStatus } from '../../src/renderer/src/editing_error_status'
 import {
   createInlineObjectHwpx,
@@ -24,6 +24,7 @@ import {
   createTableColumnHwpx,
   INLINE_OBJECT_TEXTS
 } from '../fixtures/public/create_synthetic_hwpx'
+import { openCellStructureSource } from './cell_structure_fixture'
 
 const sectionPath = 'Contents/section0.xml'
 const externalDirectory = join(__dirname, '../fixtures/public/external')
@@ -200,7 +201,9 @@ describe('개체가 든 문단의 문단 구조 capability', () => {
       const contexts = listEditingAnchorContexts(document).filter((context) => context.sectionPath === sectionPath)
       for (const context of contexts) {
         const capability = editingCapabilities(document, caret(context.textNodeId))
-        if (capability.paragraphStructure.reason === 'EMPTY_PARAGRAPH' || capability.paragraphStructure.reason === 'TABLE_CELL_STRUCTURE') continue
+        // 표 셀 문단도 셀 종류와 상관없이 함께 비교한다(2단계 A1~A3부터 `TABLE_CELL_STRUCTURE`로 건너뛰지 않는다).
+        if (capability.paragraphStructure.reason === 'EMPTY_PARAGRAPH') continue
+        expect(capability.paragraphStructure.reason).not.toBe('TABLE_CELL_STRUCTURE')
         const core = attempt(() => planSplitParagraph(source, caret(context.textNodeId)))
         checked += 1
         if (!capability.paragraphStructure.available) blocked += 1
@@ -217,5 +220,112 @@ describe('개체가 든 문단의 문단 구조 capability', () => {
     }
     expect(checked).toBeGreaterThan(100)
     expect(blocked).toBeGreaterThan(0)
+  })
+})
+
+describe('표 셀 문단 구조 capability(2단계 A1~A3)', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'han-flow-cell-structure-'))
+  const fixture = createRoundTripHwpx(directory)
+
+  afterAll(() => {
+    rmSync(directory, { recursive: true, force: true })
+  })
+
+  async function open() {
+    const source = await openCellStructureSource(fixture)
+    const document = await decodeViewerDocument(source)
+    const contexts = listEditingAnchorContexts(document)
+    const context = (text: string) => {
+      const found = contexts.find((candidate) => candidate.text === text)
+      if (!found) throw new Error(`context가 없습니다: ${text}`)
+      return found
+    }
+    return { source, document, context }
+  }
+
+  test('안쪽 표(깊이 2)·병합 셀 문단은 Enter를 열고 셀 모양·여러 문단 범위는 계속 닫는다', async () => {
+    const { source, document, context } = await open()
+    for (const text of ['깊은 하나', '깊은 둘', '가로 병합']) {
+      const target = context(text)
+      const capability = editingCapabilities(document, caret(target.textNodeId, 1))
+      expect([text, capability.paragraphStructure]).toEqual([text, { available: true }])
+      expect([text, capability.cellStyle]).toEqual([text, { available: false, reason: 'TABLE_CELL_STRUCTURE' }])
+      expect(target).toMatchObject({ structure: 'TABLE_CELL_TEXT', cellStructureEditable: false })
+      expect(target.rangeScope).toContain(`:paragraph:${target.paragraphId}`)
+      expect(attempt(() => planSplitParagraph(source, caret(target.textNodeId, 1)))).toBeUndefined()
+    }
+    // 같은 안쪽 셀의 두 문단은 범위 scope가 달라 여러 문단 선택이 되지 않는다.
+    expect(context('깊은 하나').rangeScope).not.toBe(context('깊은 둘').rangeScope)
+    expect(context('깊은 둘').structureGate).toBeUndefined()
+    expect(attempt(() => planMergeParagraph(source, caret(context('깊은 둘').textNodeId), 'previous'))).toBeUndefined()
+  })
+
+  test('한 셀의 [일반, 여러 run, 빈 문단, 수식 문단, 일반] 문단은 문단마다 gate를 받고 코어와 같다', async () => {
+    const { source, document, context } = await open()
+    const reasonOf = (text: string, offset = 0) => editingCapabilities(document, caret(context(text).textNodeId, offset)).paragraphStructure
+    expect(reasonOf('보통', 1)).toEqual({ available: true })
+    expect(reasonOf('앞', 1)).toEqual({ available: true })
+    expect(reasonOf('뒤')).toEqual({ available: true })
+    expect(reasonOf('식')).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
+    expect(reasonOf('끝')).toEqual({ available: true })
+    const empty = listEditingAnchorContexts(document).find((candidate) =>
+      candidate.emptyParagraph && candidate.rangeScope.includes('table-cell'))!
+    expect(editingCapabilities(document, caret(empty.textNodeId)).paragraphStructure).toEqual({ available: false, reason: 'EMPTY_PARAGRAPH' })
+    // 빈 문단·수식 문단은 이웃 문단의 병합도 막는다.
+    expect(context('보통').structureGate).toBeUndefined()
+    expect(context('뒤').structureGate).toEqual({ mergeNext: 'EMPTY_PARAGRAPH' })
+    expect(context('끝').structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    // 코어도 같다.
+    expect(attempt(() => planSplitParagraph(source, caret(context('앞').textNodeId, 1)))).toBeUndefined()
+    expect(attempt(() => planSplitParagraph(source, caret(context('식').textNodeId)))).toBeDefined()
+    expect(attempt(() => planMergeParagraph(source, caret(context('보통').textNodeId, 2), 'next'))).toBeUndefined()
+    expect(attempt(() => planMergeParagraph(source, caret(context('끝').textNodeId), 'previous'))).toBeDefined()
+    // 여러 run·개체 문단이 있는 셀이라 셀 모양·행열은 닫혀 있다.
+    expect(editingCapabilities(document, caret(context('보통').textNodeId)).cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+  })
+
+  test('renderer 표 셀도 capability와 같은 문단 구조 gate를 쓴다', async () => {
+    const { document } = await open()
+    const consoleError = jest.spyOn(console, 'error').mockImplementation((message: unknown, ...rest: unknown[]) => {
+      if (String(message).includes('useLayoutEffect does nothing on the server')) return
+      throw new Error([message, ...rest].map(String).join(' '))
+    })
+    try {
+      const host = paragraphWith(document, '보통')
+      const tables = document.sections[0].blocks.flatMap((block) => block.content.filter((item) => item.type === 'table'))
+      const mixed = tables.find((table) => table.rows[0].cells[0].paragraphs.includes(host))!
+      const nested = tables[tables.indexOf(mixed) - 1]
+      const render = (table: unknown) => renderToStaticMarkup(createElement(TableView as any, {
+        table,
+        document,
+        editing: {
+          pending: false,
+          allowMultipleRuns: true,
+          allowParagraphRange: true,
+          allowParagraphStructure: true,
+          onCommit: noop,
+          onComposingChange: noop,
+          onSelectionChange: noop,
+          onEditorSelectionChange: noop,
+          onRangeCommit: noop,
+          onSplitParagraph: noop,
+          onMergeParagraph: noop,
+          onParagraphStructureUnavailable: noop,
+          onTableCellSelectionChange: noop
+        }
+      }))
+      const markup = render(mixed)
+      expect(markup.match(/data-paragraph-structure-block="[A-Z_]+"/g)).toEqual([
+        'data-paragraph-structure-block="EMPTY_PARAGRAPH"',
+        'data-paragraph-structure-block="PARAGRAPH_HAS_OBJECT"'
+      ])
+      // 여러 run 문단도 run마다 입력 칸을 둔다(보통, 앞, 뒤, 빈 문단, 식, 끝).
+      expect(markup.match(/class="viewer-editable-text"/g)).toHaveLength(6)
+      const nestedMarkup = render(nested)
+      expect(nestedMarkup).not.toContain('data-paragraph-structure-block')
+      expect(nestedMarkup).toContain('data-source-text-node-id')
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 })

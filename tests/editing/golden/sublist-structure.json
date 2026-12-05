@@ -88,14 +88,14 @@
   "text-box 0 bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "text-box 0 italic-size": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "text-box 0 align-spacing": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
-  "text-box 0 split": "! HwpxEditConflictError: 병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다.",
-  "text-box 0 merge-next": "! HwpxEditConflictError: 병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다.",
+  "text-box 0 split": "! HwpxEditConflictError: 표 셀 문단이나 글자만 든 글상자 문단만 구조를 편집할 수 있습니다.",
+  "text-box 0 merge-next": "! HwpxEditConflictError: 표 셀 문단이나 글자만 든 글상자 문단만 구조를 편집할 수 있습니다.",
   "text-box 0 partial-bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "text-box 1 bold": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "text-box 1 italic-size": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
   "text-box 1 align-spacing": "! HwpxEditConflictError: 글자·문단 모양은 최상위 문단, 표 셀 문단(셀 안에 다시 든 표 포함), 각주·미주·머리말·꼬리말·글자만 든 글상자·메모 문단의 run만 편집할 수 있습니다.",
-  "text-box 1 split": "! HwpxEditConflictError: 병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다.",
-  "text-box 1 merge-next": "! HwpxEditConflictError: 병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다."
+  "text-box 1 split": "! HwpxEditConflictError: 표 셀 문단이나 글자만 든 글상자 문단만 구조를 편집할 수 있습니다.",
+  "text-box 1 merge-next": "! HwpxEditConflictError: 표 셀 문단이나 글자만 든 글상자 문단만 구조를 편집할 수 있습니다."
  },
  "ext-hwpxlib-para-heads": {},
  "ext-hwpxlib-rect-in-para": {

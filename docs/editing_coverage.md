@@ -289,3 +289,15 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
 - **실제 문서 12종(rhwp 샘플 제외)**: Enter 2,364/4,168(56.7%), 불일치 0, 표 구조 41/230(행 41·열 41). `TABLE_CELL_STRUCTURE` 1,184 =
   안쪽 표만 471 + 안쪽 표와 다른 이유 58 + 병합만 153 + 병합과 여러 run·개체 문단 191 + 여러 run·개체 문단만 311. 빈 문단 사유(`empty-sibling`)는 0이다.
   글자 run이 없는 문단 352(8.4%)는 `NO_TEXT_OBJECT` 222·`TABLE_PARAGRAPH` 122·`EMPTY_PARAGRAPH` 8이다.
+
+## 2026-12-05 — 표 셀 Enter 확대(2단계 A1~A3)
+
+- **바뀐 것**: 문단 구조 capability가 셀 gate(`TABLE_CELL_STRUCTURE`) 대신 셀 안 문단마다 본문과 같은 규칙(`cellParagraphStructure`)을 쓴다.
+  안쪽 표(깊이 무관)·병합·머리글 셀과 여러 run·빈 문단·개체 문단이 있는 셀의 글자 문단도 Enter·경계 병합을 받고, 개체가 든 문단·빈 문단은
+  자기와 이웃 문단만 막는다. 편집 코어(`locateParagraph`)는 가장 가까운 `hp:tc`의 `hp:subList` 문단이면 병합·머리글 셀도 받는다. 행·열·셀 모양과
+  여러 문단 범위 치환은 셀 구조 편집이 되는 셀에서만 연다. 복구 기록은 version 7.
+- **실제 문서 12종(rhwp 샘플 제외)**: Enter 2,364 → 3,402/4,168(56.7% → 81.6%), 불일치 0, 표 구조 41/230(행 41·열 41) 그대로.
+  `TABLE_CELL_STRUCTURE` 1,184 → 0이고, 그 가운데 개체가 든 셀 문단 146개는 `PARAGRAPH_HAS_OBJECT`(204 → 350)로 옮겨 셌다. 남은 Enter 거부는
+  `PARAGRAPH_HAS_OBJECT` 350, 글자 없는 문단 352(`NO_TEXT_OBJECT` 222·`TABLE_PARAGRAPH` 122·`EMPTY_PARAGRAPH` 8), 표가 든 문단 글자 52, 글자 막힘 12다.
+- **공개 corpus**: 불일치 0. 편집 golden은 머리글·병합 셀 문단의 나눔·병합 표본만 바뀌었다(거부 → 적용, exact undo·redo 확인).
+- 한/글에서 연 결과(경고 없이 열림, 행 높이·쪽 수)는 아직 사람이 확인하지 않았다.

@@ -14,8 +14,8 @@ import { isSurrogateBoundarySafe } from './xml_scan'
 
 /**
  * - `TOP_LEVEL_TEXT`: 구역 본문 문단(표·그림이 든 문단의 글자와 표 앞·뒤 합성 caret 포함, `objectParagraphTexts`)
- * - `TABLE_CELL_TEXT`: 표 셀 문단. 최상위 표의 셀과 셀 안에 다시 든 표(안쪽 표, 깊이 무관)의 셀. 안쪽 표 셀은 글자 입력·삭제·치환과
- *   글자·문단 모양만 허용한다(`cellStructureEditable` false, 범위는 문단 하나)
+ * - `TABLE_CELL_TEXT`: 표 셀 문단. 최상위 표의 셀과 셀 안에 다시 든 표(안쪽 표, 깊이 무관)의 셀. 안쪽 표·병합·머리글 셀도 글자 입력·삭제·치환,
+ *   글자·문단 모양, 문단 구조 규칙을 통과한 문단의 Enter·경계 병합을 허용한다(셀 구조 command는 `cellStructureEditable` false, 범위는 문단 하나)
  * - `NOTE_TEXT`: 쪽 아래 각주와 구역 끝 미주 목록의 본문 문단
  * - `HEADER_FOOTER_TEXT`: 머리말·꼬리말 문단
  * - `TEXT_BOX_TEXT`: 글자만 든 글상자(도형 글 `hp:drawText`) 문단
@@ -66,8 +66,9 @@ export interface EditingAnchorContext {
   structure: EditingStructure
   cellStyleId?: string
   /**
-   * 표 셀 text에서만 쓴다. true면 행·열·병합·분할·셀 style·문단 나눔 같은 구조 command를 허용하는 셀이다.
-   * false면 병합·머리글 셀이거나 문단에 run이 여러 개인 셀이라 text 입력·삭제·치환과 글자·문단 모양만 허용한다.
+   * 표 셀 text에서만 쓴다. true면 행·열·병합·분할·셀 style 같은 셀 구조 command와 여러 문단 범위 치환을 허용하는 셀이다.
+   * false면 안쪽 표·병합·머리글 셀이거나 여러 run·빈 문단·개체 문단이 있는 셀이다(`cellStructureBlockers`). 문단 나눔·병합은
+   * 이 값과 상관없이 `structureGate`가 정한다.
    */
   cellStructureEditable?: boolean
   /**
@@ -415,8 +416,13 @@ function isStructureEditableCell(cell: ViewerTableCell, nested: boolean): boolea
 }
 
 /**
- * 표 셀 문단의 글자 anchor. 셀 문단에 든 안쪽 표는 그 문단 바로 뒤에 같은 규칙으로 센다(`nested`). 안쪽 표 셀은 구조 command
- * (행·열·병합·분할·셀 모양·문단 나눔)를 열지 않는다.
+ * 표 셀 문단의 글자 anchor. 셀 문단에 든 안쪽 표는 그 문단 바로 뒤에 같은 규칙으로 센다(`nested`). 안쪽 표·병합·머리글 셀과
+ * 여러 run·빈 문단·개체 문단이 있는 셀은 셀 구조 command(행·열·병합·분할·셀 모양)를 열지 않는다(`cellStructureEditable` false).
+ *
+ * 문단 구조(Enter·경계 병합)는 셀 종류와 상관없이 문단마다 정한다(2단계 A1~A3): 셀 안 문단 목록에 본문과 같은 규칙
+ * (`cellParagraphStructure` → `siblingStructure`)을 걸어 개체가 든 문단·빈 문단은 자기와 이웃 문단의 나눔·병합만 막는다.
+ * 편집 코어(`paragraph_patch.ts` `locateParagraph`)도 가장 가까운 `hp:tc`의 `hp:subList` 문단이면 병합·머리글·깊이와 상관없이 받는다.
+ * 여러 문단 범위 치환은 셀 구조 편집이 되는 셀에서만 연다(다른 셀은 범위 scope가 문단 하나다).
  */
 function tableContexts(table: ViewerTable, sectionPath: string, nested = false): EditingAnchorContext[] {
   return table.rows.flatMap((row) => row.cells.flatMap((cell) => {
@@ -426,25 +432,25 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
     const paragraphTexts = cell.paragraphs.map(editableTexts)
     const cellStructureEditable = isStructureEditableCell(cell, nested)
     const paragraphScope = (paragraph: ViewerParagraph) => `${cellScope}:paragraph:${paragraph.id}`
-    // 구조 편집이 되는 셀 안에서도 개체가 든 문단은 문단 나눔·병합·여러 문단 범위에서 빠진다.
-    const structure = cellStructureEditable ? cellParagraphStructure(cell.paragraphs, cellScope) : undefined
+    // 개체가 든 문단·빈 문단은 문단 나눔·병합·여러 문단 범위에서 빠진다.
+    const structure = cellParagraphStructure(cell.paragraphs, cellScope)
     return cell.paragraphs.flatMap((paragraph, index) => {
       const texts = paragraphTexts[index]
       const inner = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath, true) : [])
       if (!texts) {
-        // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 구조 편집이 안 되는 셀(`cellStructureEditable` false)이다.
+        // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 셀 구조 편집이 안 되는 셀(`cellStructureEditable` false)이고 문단 나눔·병합도 막는다.
         const objectTexts = objectParagraphTexts(paragraph)
         const own = objectTexts
           ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable })
           : []
         return [...own, ...inner]
       }
-      // 구조 편집이 안 되는 셀은 문단 사이 치환(문단 fragment patch)이 거부되므로 선택 범위를 문단 하나로 묶는다.
-      const rangeScope = structure?.[index].rangeScope ?? paragraphScope(paragraph)
+      // 셀 구조 편집이 안 되는 셀은 여러 문단 범위 치환을 아직 열지 않으므로 선택 범위를 문단 하나로 묶는다.
+      const rangeScope = cellStructureEditable ? structure[index].rangeScope : paragraphScope(paragraph)
       return [...paragraphContexts(paragraph, texts, 'TABLE_CELL_TEXT', rangeScope, {
         cellStyleId: cell.borderFillId,
         cellStructureEditable
-      }, structure?.[index].gate), ...inner]
+      }, structure[index].gate), ...inner]
     })
   }))
 }
@@ -562,7 +568,7 @@ export function topLevelParagraphStructure(
 }
 
 /**
- * 구조 편집이 되는 표 셀 문단 목록의 문단 구조 gate와 범위 scope. `cellScope`는 셀 범위 scope(`…:table-cell:…`)이고
+ * 표 셀 문단 목록(셀 종류 무관)의 문단 구조 gate와 범위 scope. 범위 scope는 셀 구조 편집이 되는 셀에서만 쓴다. `cellScope`는 셀 범위 scope(`…:table-cell:…`)이고
  * capability(`tableContexts`)와 renderer가 같은 함수로 같은 값을 얻는다.
  */
 export function cellParagraphStructure(
@@ -749,7 +755,8 @@ export function editingCapabilities(
     if (tableParagraph) return unavailable('TABLE_PARAGRAPH')
     if (objectParagraph) return unavailable('PARAGRAPH_HAS_OBJECT')
     if (emptyParagraph) return unavailable('EMPTY_PARAGRAPH')
-    if (!topLevel && !structuralCell && !sublist) return unavailable('TABLE_CELL_STRUCTURE')
+    // 표 셀 문단은 셀 종류(안쪽 표·병합·머리글)와 상관없이 문단마다 gate(`structureGate`)로 정한다(2단계 A1~A3).
+    if (!topLevel && !tableCell && !sublist) return unavailable('TABLE_CELL_STRUCTURE')
     if (focus.structureGate?.split) return unavailable(focus.structureGate.split)
     return sameRun ? { available: true } : unavailable('MULTI_RUN_SELECTION')
   }

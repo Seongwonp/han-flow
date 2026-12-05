@@ -75,7 +75,7 @@ describe('subList·각주 편집의 복구 기록', () => {
     const header = createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test')
     const decoded = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(header), ...entries.map(encodeRecoveryRecord)]))
     expect(decoded.header.version).toBe(RECOVERY_JOURNAL_VERSION)
-    expect(RECOVERY_JOURNAL_VERSION).toBe(6)
+    expect(RECOVERY_JOURNAL_VERSION).toBe(7)
     const replayed = (await EditingEngine.open(source)).engine
     await replayed.replay(decoded.entries)
     expect(replayed.status()).toMatchObject({ revision: engine.status().revision, isDirty: true })

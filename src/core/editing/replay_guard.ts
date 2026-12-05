@@ -21,6 +21,9 @@ import type { EditCommand, EditTransaction } from './transaction'
  *   문단이 각주·미주 본문(`hp:footNote|hp:endNote/hp:subList`)의 첫 `hp:p`이고, 번호 control은 정확히 하나이며 그 본문 종류와
  *   같은 `numType`이고, 그 원문이 바꾸기 전 fragment에 그대로 있어야 한다(번호를 새로 들이거나 본문 문단으로 옮기거나 늘리지
  *   않는다). version 4까지의 기록은 이 예외를 받지 않는다.
+ *   표 셀 문단(복구 기록 version 7부터 안쪽 표·병합·머리글 셀과 여러 run 문단 포함)도 같은 규칙이다. 셀 종류는 fragment 모양을
+ *   바꾸지 않으므로(나눔·병합은 `hp:cellAddr`·`hp:cellSpan`·`hp:cellSz`를 건드리지 않는다) 여기서 따로 보지 않고, 대상 문단이
+ *   어느 셀의 `hp:subList`에 있는지는 적용할 때 편집 코어(`locateParagraph`)가 다시 본다.
  * - 표 fragment 교체: 교체 fragment는 `hp:tbl` element 하나이고, 바꾸기 전 표(`expectedFragment`, 적용 때 현재 원문과 같은지
  *   확인한다)에 없던 element 이름을 들이지 않으며, 표 뼈대·단순 텍스트 셀 element가 아닌 것(그림·수식·중첩 표·제어 등)의
  *   개수를 늘리지 않는다. 표 planner는 빈 행·열·셀을 단순 텍스트 셀에서만 복제하므로 이 범위 안이다.

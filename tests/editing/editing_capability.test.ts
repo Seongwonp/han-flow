@@ -192,12 +192,13 @@ describe('편집 capability', () => {
     ['병합 셀', 6],
     ['머리글 셀', 7],
     ['여러 run 셀', 9]
-  ])('%s은 text·글자·문단 모양만 허용하고 셀 style·행열·문단 구조는 제한한다', (_label, ordinal) => {
+  ])('%s은 text·글자·문단 모양과 문단 나눔을 허용하고 셀 style·행열은 제한한다', (_label, ordinal) => {
     const capability = editingCapabilities(document, selection(ordinal, 1))
     expect(capability.selection.available).toBe(true)
     expect(capability.text.available).toBe(true)
     expect(capability.cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
-    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    // 2단계 A1~A3: 셀 구조 편집이 안 되는 셀도 문단 구조 규칙을 통과한 문단은 Enter를 받는다.
+    expect(capability.paragraphStructure).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: true })
     expect(capability.paragraphStyle).toEqual({ available: true })
   })

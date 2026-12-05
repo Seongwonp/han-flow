@@ -133,7 +133,7 @@ describe('복구 기록 형식', () => {
       return { ...entry, transaction: { ...entry.transaction, commands: [command] } }
     }
     const v1 = { ...header(), version: 1 }
-    expect(header().version).toBe(6)
+    expect(header().version).toBe(7)
     const legacy = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(v1), encodeRecoveryRecord(table('replace-table-fragment'))]))
     expect(legacy.header.version).toBe(1)
     expect(legacy.entries).toHaveLength(1)
@@ -226,7 +226,7 @@ describe('복구 기록 형식', () => {
       convertedAt: 9
     }
     const converted = createRecoveryJournalHeader(source, { size: 12, mtimeMs: 1, sha256: 'a'.repeat(64) }, '1.0.0', 5, conversion)
-    expect(converted).toMatchObject({ version: 6, conversion })
+    expect(converted).toMatchObject({ version: 7, conversion })
     const bytes = Buffer.concat([encodeRecoveryRecord(converted), encodeRecoveryRecord(commit(1, '가'))])
     expect(decodeRecoveryJournal(bytes).header).toEqual(converted)
     expect(decodeRecoveryJournalHeader(bytes)).toEqual(converted)
@@ -236,7 +236,7 @@ describe('복구 기록 형식', () => {
       .toThrow(expect.objectContaining({ reason: 'malformed' }))
     expect(() => decodeRecoveryJournalFor(header(), Buffer.concat([encodeRecoveryRecord({ ...header(), conversion }), encodeRecoveryRecord(commit(1, '가'))])))
       .toThrow(expect.objectContaining({ reason: 'malformed' }))
-    // 출처 없는 version 6 header(보통 HWPX session)
+    // 출처 없는 version 7 header(보통 HWPX session)
     expect(header()).not.toHaveProperty('conversion')
     expect(decodeRecoveryJournal(journal([commit(1, '가')])).header).toEqual(header())
 
@@ -283,8 +283,18 @@ describe('복구 기록 형식', () => {
   })
 
   test('다른 형식 version은 거부한다', () => {
-    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 7 }), encodeRecoveryRecord(commit(1, '가'))])
+    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 8 }), encodeRecoveryRecord(commit(1, '가'))])
     expect(() => decodeRecoveryJournal(bytes)).toThrow(expect.objectContaining({ reason: 'unsupported-version' }))
+  })
+
+  test('version 7(표 셀 문단 구조 확대) 기록을 되읽고, version 6 기록도 그대로 읽는다', () => {
+    expect(header().version).toBe(7)
+    const current = Buffer.concat([encodeRecoveryRecord(header()), encodeRecoveryRecord(commit(1, '가'))])
+    expect(decodeRecoveryJournal(current)).toMatchObject({ header: header(), entries: [commit(1, '가')] })
+    const v6 = { ...header(), version: 6 }
+    const legacy = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(v6), encodeRecoveryRecord(commit(1, '가'))]))
+    expect(legacy.header).toEqual(v6)
+    expect(legacy.entries).toEqual([commit(1, '가')])
   })
 
   test('header·record 구조가 틀리면 거부한다', () => {

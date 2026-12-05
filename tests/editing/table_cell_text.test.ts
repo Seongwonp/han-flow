@@ -4,13 +4,14 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { editingCapabilities } from '../../src/core/editing/editing_capability'
 import { HwpxEditHistory } from '../../src/core/editing/history'
-import { planSplitParagraph } from '../../src/core/editing/paragraph_patch'
+import { planMergeParagraph, planSplitParagraph } from '../../src/core/editing/paragraph_patch'
 import { planReplaceSelection } from '../../src/core/editing/range_edit'
 import { listHwpxTextAnchors } from '../../src/core/editing/text_patch'
 import { EditorSelection, EditTransaction } from '../../src/core/editing/transaction'
 import { HwpxSourcePackage } from '../../src/core/parser/source_package'
 import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
 import { createCompatibilityHwpx } from '../fixtures/public/create_synthetic_hwpx'
+import { cellSubListBounds } from './cell_structure_fixture'
 
 const sectionPath = 'Contents/section0.xml'
 
@@ -67,7 +68,8 @@ describe('병합·머리글 표 셀 text 편집', () => {
     const capability = editingCapabilities(document, caret(target.textNodeId, text.length))
     expect(capability.text.available).toBe(true)
     expect(capability.cellStyle).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
-    expect(capability.paragraphStructure).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    // 2단계 A2: 병합·머리글 셀 문단도 Enter를 받는다(셀 style·행열은 계속 닫힌다).
+    expect(capability.paragraphStructure).toEqual({ available: true })
 
     const history = new HwpxEditHistory(source)
     history.commit(typing(source, 'type', target.textNodeId, text.length, ' 병합'))
@@ -123,12 +125,49 @@ describe('병합·머리글 표 셀 text 편집', () => {
     expect(history.package.readEntry(sectionPath)).toEqual(original)
   })
 
-  test('병합·머리글 셀에서 문단 나눔 patch는 계속 거부한다', async () => {
-    const { source, anchor, emptyHeader } = await open()
-    for (const textNodeId of [anchor('R').textNodeId, anchor('H1').textNodeId, emptyHeader.textNodeId]) {
-      expect(() => planSplitParagraph(source, caret(textNodeId, 0))).toThrow(
-        '병합되지 않은 일반 표 body cell 문단만 구조를 편집할 수 있습니다.'
-      )
-    }
+  test.each([
+    ['병합 셀(rowSpan 2)', 'R'],
+    ['머리글 셀', 'H1'],
+    ['빈 <hp:t/> 머리글 셀', '']
+  ])('%s 문단을 Enter로 나누고 경계에서 다시 합치며, 셀 subList 밖 bytes와 셀 주소·병합·크기는 그대로다', async (_label, text) => {
+    const { source, original, anchor } = await open()
+    const target = anchor(text)
+    const before = original.toString('utf8')
+    const split = planSplitParagraph(source, caret(target.textNodeId, Math.min(1, text.length)))
+    const history = new HwpxEditHistory(source)
+    history.commit({
+      id: 'split',
+      baseRevision: source.revision,
+      commands: [split.command],
+      selectionBefore: caret(target.textNodeId, Math.min(1, text.length)),
+      selectionAfter: split.selectionAfter,
+      inputType: 'insertParagraph',
+      timestamp: 1
+    })
+    const edited = history.package.readEntry(sectionPath).toString('utf8')
+    expect(edited).not.toBe(before)
+    expectOnlyCellSubListChanged(before, edited, split.command.expectedFragment)
+
+    const merge = planMergeParagraph(history.package, split.selectionAfter, 'previous')
+    history.commit({
+      id: 'merge',
+      baseRevision: history.package.revision,
+      commands: [merge.command],
+      selectionBefore: split.selectionAfter,
+      selectionAfter: merge.selectionAfter,
+      inputType: 'deleteContentBackward',
+      timestamp: 2
+    })
+    expectOnlyCellSubListChanged(before, history.package.readEntry(sectionPath).toString('utf8'), split.command.expectedFragment)
+
+    history.undo()
+    history.undo()
+    expect(history.package.readEntry(sectionPath)).toEqual(original)
   })
 })
+
+function expectOnlyCellSubListChanged(before: string, after: string, fragment: string): void {
+  const { prefix, suffix } = cellSubListBounds(before, fragment)
+  expect(after.startsWith(prefix)).toBe(true)
+  expect(after.endsWith(suffix)).toBe(true)
+}

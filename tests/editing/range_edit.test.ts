@@ -104,7 +104,7 @@ describe('multi-run range replacement', () => {
     expect(history.redo()?.selection).toEqual(plan.selectionAfter)
   })
 
-  test('반복 머리글 cell이 섞인 range 요청은 일반 run fallback 없이 거부한다', async () => {
+  test('반복 머리글 cell과 다른 cell을 가로지르는 range 요청은 일반 run fallback 없이 거부한다', async () => {
     const source = await HwpxSourcePackage.open(fixture)
     const anchors = listHwpxTextAnchors(source, sectionPath)
     const header = anchors.find((anchor) => anchor.text === '공개 헤더')!
@@ -116,6 +116,6 @@ describe('multi-run range replacement', () => {
       anchorOffset: 0,
       focusTextNodeId: body.textNodeId,
       focusOffset: 1
-    }, '차단')).toThrow('병합되지 않은 일반 표 body cell')
+    }, '차단')).toThrow('서로 다른 문단 구조나 표 cell')
   })
 })

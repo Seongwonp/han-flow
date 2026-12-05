@@ -62,7 +62,7 @@ describe('찾아 바꾸기 편집 엔진과 복구 기록', () => {
       .toEqual([['insertReplacementText', 1], ['replaceAll', found.replaceable - 1]])
     const header = createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test')
     expect(header.version).toBe(RECOVERY_JOURNAL_VERSION)
-    expect(RECOVERY_JOURNAL_VERSION).toBe(6)
+    expect(RECOVERY_JOURNAL_VERSION).toBe(7)
     for (const version of [RECOVERY_JOURNAL_VERSION, 1]) {
       const decoded = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord({ ...header, version }), ...entries.map(encodeRecoveryRecord)]))
       const replayed = (await EditingEngine.open(source)).engine

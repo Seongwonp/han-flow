@@ -40,6 +40,10 @@ import { crc32 } from '../core/parser/source_package'
  *     version 5까지만 아는 앱은 version 6 기록을 `unsupported-version`으로 보고 손대지 않는다(변환본을 원본처럼 다루지 않게).
  *     변환본은 기록과 같은 폴더에만 둔다(`isOwnConvertedSource`). 복구한 session은 그 폴더의 기록을 원자적으로 바꿔 이어 쓰고,
  *     기록 없이 변환본만 남은 폴더는 찾을 때·정리할 때 지운다.
+ *   - 7(2026-12-05): 표 셀 문단 나눔·경계 병합을 안쪽 표·병합·머리글 셀과 여러 run 문단에도 받는다(2단계 A1~A3). command 형식은
+ *     version 6과 같은 `replace-paragraph-fragment`지만 이전 앱의 편집 코어는 그 셀 문단 구조 편집을 거부해 replay가 실패하므로
+ *     함께 올렸다(version 5와 같은 이유). version 1~6 기록도 그대로 읽어 replay한다. version 6까지만 아는 앱은 version 7 기록을
+ *     `unsupported-version`으로 보고 손대지 않는다.
  *
  * 읽는 곳
  *   - main process(앱 시작·문서 열기·편집 엔진 종료 뒤 제안)는 첫 record(header)만 읽는다(`readRecoveryJournalHeader`).
@@ -52,7 +56,7 @@ import { crc32 } from '../core/parser/source_package'
  */
 
 export const RECOVERY_JOURNAL_FORMAT = 'han-flow-recovery-journal'
-export const RECOVERY_JOURNAL_VERSION = 6
+export const RECOVERY_JOURNAL_VERSION = 7
 export const RECOVERY_JOURNAL_FILE = 'journal.hfj'
 /** `.hwp` 변환 session이 기록 폴더에 함께 두는 변환본 이름. version 6 `conversion` header의 `sourcePath`는 이 파일이다. */
 export const RECOVERY_CONVERTED_FILE = 'converted.hwpx'
@@ -241,6 +245,7 @@ const VERSION_SPECS: ReadonlyMap<number, RecoveryJournalVersionSpec> = new Map([
   [3, { commandTypes: VERSION_3_COMMAND_TYPES, tableCaretAnchors: true }],
   [4, { commandTypes: VERSION_4_COMMAND_TYPES, tableCaretAnchors: true }],
   [5, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
+  [6, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }]
 ])
 

@@ -204,7 +204,7 @@ export function paragraphLineHeight(style: ViewerParaStyle | undefined): Paragra
 
 /** 여백만 지정·최소 줄 간격 문단 안 글자 run의 줄 높이(`ParagraphLineHeight.spanLineHeight`). 다른 문단은 undefined. */
 const ParagraphSpanLineHeight = createContext<string | undefined>(undefined)
-/** 표 셀 안에 다시 든 표(안쪽 표)를 그리는 중인지. 안쪽 표 셀은 글자 전용(`'text'`)으로만 편집한다(`editing_capability.ts`와 같은 규칙). */
+/** 표 셀 안에 다시 든 표(안쪽 표)를 그리는 중인지. 안쪽 표 셀은 `'text'` 방식(셀 구조 command 없이 글자·모양·문단마다 Enter)으로 편집한다(`editing_capability.ts`와 같은 규칙). */
 const NestedTableContext = createContext(false)
 
 export function cellFragmentKey(tableId: string, cell: ViewerTableCell): string {
@@ -236,8 +236,9 @@ export type TableCellEditingMode = 'structure' | 'text'
 /**
  * 표 셀 편집 방식.
  * - `'structure'`: 병합되지 않은 일반 body 셀. text와 문단 나눔·범위 치환, 행·열·셀 style command를 허용한다.
- * - `'text'`: 병합·머리글 셀이나 여러 run 문단이 있는 셀. 문단 하나 안의 text 입력·삭제·치환과
- *   글자·문단 모양(capability가 ribbon·단축키를 연다)만 허용한다.
+ * - `'text'`: 안쪽 표·병합·머리글 셀이나 여러 run·빈 문단·개체 문단이 있는 셀. 문단 하나 안의 text 입력·삭제·치환,
+ *   글자·문단 모양(capability가 ribbon·단축키를 연다)과 문단마다 gate(`cellParagraphStructure`)를 통과한 Enter·경계 병합을
+ *   허용한다(2단계 A1~A3). 여러 문단 범위 치환과 셀 구조 command는 열지 않는다.
  * 쪽을 넘어 나뉜 셀 조각은 조각 사이 caret·선택 복원을 검증하지 않았으므로 편집하지 않는다.
  */
 export function tableCellEditingMode(cell: ViewerTableCell, measurable = false): TableCellEditingMode | undefined {
@@ -1743,7 +1744,8 @@ export function TableView({
       : nested
         ? tableCellEditingMode(cell, measurable) && 'text'
         : tableCellEditingMode(cell, measurable)
-    const cellStructure = cellMode === 'structure' && cellRangeScope
+    // 문단 구조 gate(Enter·경계 병합)는 셀 종류(안쪽 표·병합·머리글)와 상관없이 셀 안 문단마다 capability와 같은 함수로 정한다.
+    const cellStructure = cellMode && cellRangeScope
       ? cellParagraphStructure(cell.paragraphs, cellRangeScope)
       : undefined
     const selectCell = () => {
@@ -1805,21 +1807,23 @@ export function TableView({
               allowParagraphMergePrevious: paragraphIndex > 0,
               allowParagraphMergeNext: paragraphIndex < cell.paragraphs.length - 1
             }
-          // 글자 전용 셀과, 안쪽 표가 든 셀 문단. 표·그림이 든 셀 문단은 글자 run마다 입력 surface를 두고(개체 문단) 안쪽 표 셀에도 편집 props를 넘긴다.
+          // 셀 구조 편집이 안 되는 셀(안쪽 표·병합·머리글 셀, 여러 run·빈 문단·개체 문단이 있는 셀)과 안쪽 표가 든 셀 문단.
+          // 범위는 문단 하나지만 Enter·경계 병합은 문단마다 gate로 연다(2단계 A1~A3). 표·그림이 든 셀 문단은 글자 run마다 입력
+          // surface를 두고(개체 문단, 나눔·병합은 막는다) 안쪽 표 셀에도 편집 props를 넘긴다.
           : editing && (cellMode === 'text' || (!measurable && paragraph.content.some((item) => item.type === 'table')))
             ? {
                 ...editing,
                 surfaceLabel: tableCellParagraphLabel(paragraphIndex, cell.paragraphs.length, true),
                 allowMultipleRuns: true,
                 allowParagraphRange: false,
-                allowParagraphStructure: false,
+                allowParagraphStructure: Boolean(cellStructure),
                 rangeScope: undefined,
                 rangeScopeOf: undefined,
                 allowObjectParagraph: true,
                 structureOf: undefined,
-                structureGate: undefined,
-                allowParagraphMergePrevious: false,
-                allowParagraphMergeNext: false
+                structureGate: cellStructure?.[paragraphIndex].gate,
+                allowParagraphMergePrevious: Boolean(cellStructure) && paragraphIndex > 0,
+                allowParagraphMergeNext: Boolean(cellStructure) && paragraphIndex < cell.paragraphs.length - 1
               }
             : undefined
       }
