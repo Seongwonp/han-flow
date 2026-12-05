@@ -81,6 +81,16 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 - 알려진 제한: [known_limitations.md](known_limitations.md). 지원 범위·검증 결과·개발 명령은 [project_status.md](project_status.md)
 - 변경 이력: [CHANGELOG.md](../CHANGELOG.md), 검증 기록: [verification_history.md](verification_history.md)
 
+### 2026-12-05 마지막 상태 (이어서 할 때 먼저 확인)
+
+- 장기 계획 **1단계의 AI 작업이 끝났다**: S1 그림·표가 든 문단의 글자(`8249ebe`), S2 찾아 바꾸기(`59d0893`), S3 여러 run 글자 모양(`620fc0d`).
+  실제 문서 12종 text 편집 가능 99.6%(6,751/6,780)·글자 가중 99.8%(앞 97.8%), 찾아 바꾸기 12종 모두 찾음 = 바꿈 + 건너뜀(294 = 279 + 15),
+  입력 지연 p50/p95 29.5/42.8ms(0단계 57/120ms). 완료 기준 대조표는 [기준선 문서](rhwp_baseline_2026-12.md) "1단계 완료 기준 대조".
+- CI: `59d0893..8249ebe` push 결과 확인 대기. 로컬 `verify:matrix`(찾아 바꾸기 시나리오 포함)는 통과.
+- **소유자가 할 일**(한/글 2022가 있는 Windows PC): 흐름 결과물 12종 한/글 열기(`npm run corpus:real -- flow --exclude-kind rhwp샘플 --hancom --out <dir>`),
+  그림·표 옆 글자에서 실제 한글 IME 입력, 한/글에서 다시 저장한 공개 `.hwp` fixture 1–2종, 설치본으로 직접 써 보기. 아래 2026-12-03의 나머지 항목도 그대로다.
+- 다음 AI 작업은 **2단계(표 셀 Enter·표 구조)**. 요약과 순서는 [다음 작업](next_steps.md) 0절.
+
 ### 2026-12-03 마지막 상태 (이어서 할 때 먼저 확인)
 
 - 장기 계획 **1단계의 핵심 흐름(W0–W8)이 끝났다**: `.hwp` → rhwp로 HWPX 변환 → 변환 점검 → 변환본 편집 세션·복구 → 화면 흐름과

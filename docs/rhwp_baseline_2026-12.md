@@ -13,6 +13,8 @@ npm run corpus:lossless -- <before.hwpx> <after.hwpx>            # N3 무손실 
 npm run corpus:hancom -- --out <dir> [--pdf] <files...>          # 한/글 왕복(열기·HWPX 저장·Han-Flow 다시 열기)
 npm run corpus:visual -- <side_by_side 폴더> [--dpi 50]           # 한/글 PDF 쪽별 시각 비교(N4)
 npm run corpus:real -- flow --exclude-kind rhwp샘플 --out <dir> [--hancom]   # 1단계 변환 → 한 글자 편집 → 저장(→ 한/글 열기)
+node scripts/corpus/real_corpus.mjs replace --exclude-kind rhwp샘플           # 1단계 찾아 바꾸기(모두 바꾸기 → 저장 → 무손실 비교)
+npm run benchmark:edit-latency                                     # 입력 지연(input→DOM)
 ```
 
 ## N1 — 편집 가능 비율 (Han-Flow, rhwp 0.9.1 변환본)
@@ -116,6 +118,46 @@ anchor) 맨 앞에 "가" 넣기 → 다른 이름 저장 → 다시 열기(진�
 
 - 12종 모두 판정 ok(막힘 0): 알림은 `CHARACTER_COUNT_DIFFERS` 10종, `HANFLOW_PLACEHOLDERS` 6종.
 - 모든 문서에서 바뀐 entry는 편집한 section XML 하나뿐이고 entry 추가·삭제는 없다.
+
+## 1단계 마무리 측정(2026-12-05)
+
+S1(그림·표가 든 문단의 글자), S2(찾아 바꾸기), S3(여러 run 글자 모양)를 넣은 뒤 다시 쟀다. 문서 본문은 기록하지 않는다.
+
+**N1(S1 뒤, `npm run corpus:real -- measure`)**
+
+| 묶음 | text run | 글자 가중 | 2026-12-01(0단계) text run |
+| --- | ---: | ---: | ---: |
+| 합계 12종 | 99.6% (6,751/6,780) | 99.8% | 97.8% |
+| 시험지 5종 | 99.6% | 99.9% | 97.7% |
+| 미분류 7종 | 99.5% | 99.1% | 98.8% |
+
+남은 text 거부 29 run: 표 안 표의 셀 `NESTED_TABLE` 15, 변환본 decoder가 건너뛰는 머리말·꼬리말 `DECODER_SKIPS_HEADER_FOOTER` 8, 기타 6.
+`NOT_LISTED_PARAGRAPH_HAS_IMAGE`·`_HAS_TABLE`·`CELL_PARAGRAPH_HAS_TABLE`은 0건이 됐다.
+
+**찾아 바꾸기(S2, `node scripts/corpus/real_corpus.mjs replace --exclude-kind rhwp샘플`)**: 문서마다 가장 흔한 두 글자 낱말을 모두
+바꾸고 저장했다. 12종 모두 찾음 = 바꿈 + 건너뜀(합계 294 = 279 + 15, 건너뜀 사유 `PARAGRAPH_HAS_OBJECT` 14·`MULTI_RUN` 1).
+실행 취소 한 번으로 원래 bytes로 돌아오고, 저장본을 `corpus:lossless`로 비교하면 바꾼 문단 밖 변화는 0이다. `verify:matrix`의 찾아
+바꾸기 시나리오도 통과했다(로컬).
+
+**입력 지연(`benchmark:edit-latency`, large-progressive)**: input→DOM p50 29.5ms·p95 42.8ms. 0단계 기준선 57ms·120ms보다 나빠지지 않았다.
+
+### 1단계 완료 기준 대조
+
+계획 7절 1단계 "완료 기준"을 하나씩 대조했다.
+
+| 완료 기준 | 상태 | 근거 |
+| --- | --- | --- |
+| R의 `.hwp` 전부: 변환 편집 열기 → 글자 1건 편집 → 저장 | 완료 | 12/12(`corpus:real -- flow`, 2026-12-03, 위 절) |
+| 같은 흐름의 한/글 열기 | 남음(소유자) | `npm run corpus:real -- flow --exclude-kind rhwp샘플 --hancom --out <dir>` |
+| N1: 종류별 text run·글자 가중 95% 이상 | 완료 | 12종 99.6%·99.8%, 시험지 99.6%·99.9%, 미분류 99.5%·99.1%(2026-12-05, S1 뒤. 앞 97.8%). 남은 29 run은 `NESTED_TABLE` 15·`DECODER_SKIPS_HEADER_FOOTER` 8·기타 6 |
+| 찾아 바꾸기: 바꾼 수 + 건너뛴 수 = 찾은 수, 저장본 N3 통과 | 완료 | 12종 모두 성립(294 = 279 + 15), 실행 취소 한 번에 원래 bytes, 바꾼 문단 밖 변화 0. `verify:matrix` 시나리오 통과(로컬) |
+| 입력 지연이 0단계보다 나빠지지 않음 | 완료 | large-progressive input→DOM p50/p95 29.5/42.8ms(0단계 57/120ms) |
+| CI 초록, `verify:matrix` 90분 안 | CI 확인 대기 | 로컬 `verify:matrix` 통과. CI는 `59d0893..8249ebe` push 결과 확인 대기 |
+| 여러 run 글자 모양(S3, 알려진 제한 항목) | 완료 | [알려진 제한](known_limitations.md) 갱신 |
+| 그림·표가 든 문단의 글자(S1) | 완료 | 위 N1. 실제 한글 IME 확인은 소유자 몫으로 남음 |
+
+**사람 확인으로 남은 것**: 한/글 열기(위 명령), 그림·표 옆 글자에서 실제 한글 IME 입력, 한/글에서 다시 저장한 개인정보 없는 공개 `.hwp`
+fixture 1–2종, 설치본(`npm run package:win:installer`)으로 직접 써 보기.
 
 ## G0 판단 초안 (소유자 결정 필요)
 
