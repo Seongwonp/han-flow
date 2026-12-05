@@ -46,6 +46,7 @@ Han-Flow는 개발·검증 중이며, **일반 사용자용 서명 설치본은 
 
 - [제품 방향과 장기 계획](docs/long_term_plan_beyond_rhwp.md)
 - [실제 문서 측정 결과](docs/rhwp_baseline_2026-12.md)
+- [알려진 제한](docs/known_limitations.md) · [기술 개요와 검증 결과](docs/project_status.md)
 - [편집·저장 설계](docs/v3_editing_strategy.md)
 - [Windows 한/글 재열기 확인표](docs/v3_windows_round_trip_matrix.md)
 - [라이선스](LICENSE) · [외부 구성 요소 고지](THIRD_PARTY_NOTICES.md)

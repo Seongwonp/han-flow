@@ -295,7 +295,7 @@ G0 판단을 한 줄로 적음.
 | 6.1–6.3의 변환 편집 흐름: 변환 worker, 변환 점검, 변환본 복구 저장, 창 제목·안내, 기본 저장 이름 | `src/main/hwp_file.ts`·`document_importer.ts`·`editing_session.ts`·`editing_engine.ts`·`recovery_journal.ts`·`editing_save_messages.ts`, `src/renderer/src/rhwp_worker.ts`·`hwp_worker_protocol.ts`·`ViewerShell.tsx` |
 | 그림·표가 든 문단의 글자(`NOT_LISTED_PARAGRAPH_HAS_IMAGE`·`_HAS_TABLE`·`CELL_PARAGRAPH_HAS_TABLE`, 시험지 105 run). 2026-12-01 측정에서 "혼합 inline"의 대부분은 글자 칸 안 빈칸이었고 이미 열었다. 수식은 글자 칸 밖 개체라 글자 편집을 막지 않았다 | `viewer_decoder.ts`(anchor), `editing_capability.ts`, `text_patch.ts`, `style_patch.ts`, `ParagraphInputSurface.tsx`, `composition_input.ts`, `replay_guard.ts` |
 | 찾아 바꾸기(하나·모두): 편집 가능한 run 안에서만 바꾸고, 건너뛴 곳의 수와 사유를 보여 준다. 실행 취소는 한 번에 | `App.tsx`(찾기 UI), `range_edit.ts`·`text_patch.ts`·`transaction.ts`·`history.ts` |
-| 여러 run에 걸친 글자 모양(README 제한 항목) | `style_patch.ts`, `selection.ts`, `ViewerToolbar.tsx` |
+| 여러 run에 걸친 글자 모양([알려진 제한](known_limitations.md) 항목) | `style_patch.ts`, `selection.ts`, `ViewerToolbar.tsx` |
 | verify:matrix에 `.hwp` → 변환 → 편집 → Save As → 다시 열기 경로 추가(공개 HWP fixture) | `scripts/verify_hwp_matrix.mjs`·`verify_public_matrix.mjs`, `tests/fixtures/public/` |
 
 **완료 기준(목표)**:

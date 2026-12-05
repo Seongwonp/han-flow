@@ -75,10 +75,10 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 
 ## 7. 현재 상태와 다음 작업
 
-- 단계별 상태: README의 로드맵 표. V1·V2 완료, V3(제한적 HWPX 편집)는 자동 관문 완료·Windows 한/글
+- 단계별 상태: [프로젝트 상태](project_status.md)의 로드맵 표(README는 사용자 안내만 담는다). V1·V2 완료, V3(제한적 HWPX 편집)는 자동 관문 완료·Windows 한/글
   재열기 등 실기 승인 대기, V4(배포)는 서명 준비 대기.
 - 남은 일과 데스크톱 QA 체크리스트·Codex 프롬프트: [next_steps.md](next_steps.md)
-- 알려진 제한: README "알려진 제한" 절
+- 알려진 제한: [known_limitations.md](known_limitations.md). 지원 범위·검증 결과·개발 명령은 [project_status.md](project_status.md)
 - 변경 이력: [CHANGELOG.md](../CHANGELOG.md), 검증 기록: [verification_history.md](verification_history.md)
 
 ### 2026-12-03 마지막 상태 (이어서 할 때 먼저 확인)

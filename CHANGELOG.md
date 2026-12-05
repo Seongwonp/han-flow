@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### README에서 뺀 기술 기록을 docs로
+
+- README 개편(`92ab36f`)에서 빠진 "알려진 제한"을 `docs/known_limitations.md`로, 지원 범위·처리 구조·검증 결과·로드맵·개발 명령·저장소 구조·문서 목록을 `docs/project_status.md`로 옮기고(상대 링크만 고침), 인계 문서·장기 계획의 README 절 참조와 README "더 알아보기" 링크를 고침
+
 ### README 사용자 안내 개선
 
 - README를 사용자 중심으로 간결하게 다시 구성하고 HWP→HWPX 편집 흐름 다이어그램, 실제 지원 범위와 미완료 검증 상태를 앞에 배치
