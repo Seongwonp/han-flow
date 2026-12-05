@@ -26,6 +26,14 @@
 - **문단 구조**(2026-10-07 추가): 문단의 첫 편집 가능 run caret에서 `paragraphStructure` capability가 열리고
   `planSplitParagraph`(Enter)도 plan을 만들면 편집 가능입니다. capability는 열었는데 코어가 거부하면
   `paragraphStructureMismatch`로 따로 셉니다(UI가 Enter를 받고 오류로 끝나는 경우).
+  2026-12-05(A0)부터 거부 사유를 모두 셉니다. 셀 gate(`capability: TABLE_CELL_STRUCTURE`)는 셀이 닫힌 이유를 붙여
+  `TABLE_CELL_STRUCTURE:nested|merged|header|multi-run|empty-sibling|object-sibling`(여럿이면 이 순서로 `+` 연결,
+  capability와 같은 `cellStructureBlockers`)로 나눕니다. 편집 가능한 글자 run이 없는 문단도 분모에 들므로 `TABLE_PARAGRAPH`(표만 든 문단)·
+  `EMPTY_PARAGRAPH`(`hp:t` 없는 빈 문단)·`NO_TEXT_OBJECT`(`hp:t` 없이 개체만 든 문단)·`BLOCKED_BY_TEXT: …`로 셉니다. 그래서 문단 구조
+  사유 합은 `paragraphs - paragraphStructureEditable`입니다. `corpus:real` 보고서는 실제 문서의 이 histogram 전체를
+  `paragraphStructureReasons`에 남깁니다.
+- **표 행·열 추가**(2026-12-05 A0): 표 구조(`tableStructureEditable`)는 행 추가와 열 추가가 모두 되어야 하고, 따로
+  `tableRowEditable`·`tableColumnEditable`로도 셉니다.
 - **표 셀 편집 가능**: 셀에 직접 속한 `hp:t`가 하나 이상이고 모두 textEditable.
 - **표 앞·뒤 caret**(2026-10-14 추가): 표만 든 본문 문단의 합성 caret(`#hp:p:N:table-before|after`) 수(`tableCaretAnchors`)와,
   그 caret에서 capability의 `text`가 열리고 첫 입력 dry-run이 통과한 수(`tableCaretEditable`). caret이 편집 가능한 표만 든 문단은
@@ -273,3 +281,11 @@ page-numbering 66.7% → 100%, header-footer 0% → 33.3%, equations·ruby-text�
   (`PARAGRAPH_HAS_OBJECT` 185), 표 구조(41/201)다. 공개 corpus에는 두 빈칸이 없어 수치가 같다.
 - 5종 모두 빈칸이 든 글자 칸 끝에 글자를 넣고 칸 전체를 기울여 Save As한 파일이 한/글 2022에서 원래 쪽 수로 열렸고, 한/글 텍스트에서도
   넣은 글자가 보였다.
+
+## 2026-12-05 — 표 셀 Enter 거부 하위 사유(2단계 A0, 측정만)
+
+- **바뀐 것**: 문단 구조 거부 histogram이 셀 gate를 셀이 닫힌 이유별로 나누고, 글자 run이 없는 문단의 Enter 거부도 세며, 표 행 추가·열 추가를
+  따로 센다(측정 방법 참고). 편집 동작은 같다.
+- **실제 문서 12종(rhwp 샘플 제외)**: Enter 2,364/4,168(56.7%), 불일치 0, 표 구조 41/230(행 41·열 41). `TABLE_CELL_STRUCTURE` 1,184 =
+  안쪽 표만 471 + 안쪽 표와 다른 이유 58 + 병합만 153 + 병합과 여러 run·개체 문단 191 + 여러 run·개체 문단만 311. 빈 문단 사유(`empty-sibling`)는 0이다.
+  글자 run이 없는 문단 352(8.4%)는 `NO_TEXT_OBJECT` 222·`TABLE_PARAGRAPH` 122·`EMPTY_PARAGRAPH` 8이다.

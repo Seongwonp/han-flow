@@ -269,6 +269,40 @@ function emptyContainerCounts() {
 }
 
 // 하나의 HWPX 경로를 열어 편집 가능 범위를 센다. 반환 값에는 개수와 사유 code만 있다.
+/**
+ * 표 셀 글자 anchor id → 그 셀이 구조 편집 대상이 아닌 이유(`cellStructureBlockers`, capability와 같은 함수). 본문 문단의 표와
+ * 그 셀 안에 다시 든 표(안쪽 표, 깊이 무관)를 capability(`tableContexts`)와 같은 방식으로 걷는다.
+ */
+function cellStructureBlockerMap(core, document) {
+  const result = new Map()
+  const walkTable = (table, nested) => {
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        const blockers = core.cellStructureBlockers(cell, nested)
+        for (const paragraph of cell.paragraphs) {
+          for (const item of paragraph.content) {
+            if (item.type === 'text' && item.sourceAnchor) result.set(item.sourceAnchor.textNodeId, blockers)
+            else if (item.type === 'table') walkTable(item, true)
+          }
+        }
+      }
+    }
+  }
+  for (const section of document.sections) {
+    for (const block of section.blocks) for (const item of block.content) if (item.type === 'table') walkTable(item, false)
+  }
+  return result
+}
+
+/**
+ * 문단 구조 capability 거부 사유. 셀 gate(`TABLE_CELL_STRUCTURE`)에는 셀이 닫힌 이유를 붙인다
+ * (`TABLE_CELL_STRUCTURE:nested+multi-run`처럼 `cellStructureBlockers` 순서로 `+` 연결). 하위 사유 합은 옛 `TABLE_CELL_STRUCTURE`와 같다.
+ */
+export function capabilityStructureReason(reason, blockers) {
+  if (reason !== 'TABLE_CELL_STRUCTURE') return reason
+  return `${reason}:${blockers?.length ? blockers.join('+') : 'unknown'}`
+}
+
 export async function measureEditingCoverage(path) {
   const core = loadEditingCore()
   const sourcePackage = await core.HwpxSourcePackage.open(path)
@@ -290,6 +324,7 @@ export async function measureEditingCoverage(path) {
     sectionPath,
     { ...document, sections: document.sections[position] ? [document.sections[position]] : [] }
   ]))
+  const cellBlockers = cellStructureBlockerMap(core, document)
   const rejections = emptyRejections()
   const dryRuns = new Map()
   const memoAttempt = (key, module, action) => {
@@ -332,6 +367,8 @@ export async function measureEditingCoverage(path) {
     tableCellStyleEditable: 0,
     tables: structure.tables.length,
     tableStructureEditable: 0,
+    tableRowEditable: 0,
+    tableColumnEditable: 0,
     tableCaretAnchors: 0,
     tableCaretEditable: 0,
     characters: 0,
@@ -524,7 +561,7 @@ export async function measureEditingCoverage(path) {
     if (target) {
       const capabilities = runState.get(target.textNodeId).capabilities
       const structureReason = !capabilities.paragraphStructure.available
-        ? `capability: ${capabilities.paragraphStructure.reason}`
+        ? `capability: ${capabilityStructureReason(capabilities.paragraphStructure.reason, cellBlockers.get(target.textNodeId))}`
         : memoAttempt(runKey('split', target), 'paragraph_patch', () =>
             core.planSplitParagraph(sourcePackage, collapsed(target.sectionPath, target.textNodeId)))
       if (!structureReason) metrics.paragraphStructureEditable += 1
@@ -542,6 +579,16 @@ export async function measureEditingCoverage(path) {
         count(rejections.noteInsert, noteReason)
         if (capabilities.footnote.available) metrics.noteInsertMismatch += 1
       }
+    } else {
+      // 편집 가능한 글자 run이 없는 문단도 분모(`paragraphs`)에 들므로 Enter 거부 사유를 따로 센다(2026-12-05, A0).
+      // 표만 든 문단은 `TABLE_PARAGRAPH`, `hp:t`가 없는 빈 문단은 `EMPTY_PARAGRAPH`(빈 문단 합성 anchor가 없는 개체 문단은
+      // `NO_TEXT_OBJECT`), 글자가 막힌 문단은 그 글자 사유다.
+      const ordinalId = ordinal === undefined ? undefined : core.emptyParagraphAnchorId(paragraph.sectionPath, ordinal)
+      count(rejections.paragraphStructure, tableCaret
+        ? 'TABLE_PARAGRAPH'
+        : ownRuns.length
+          ? `BLOCKED_BY_TEXT: ${runState.get(ownRuns[0].textNodeId).reason}`
+          : ordinalId && emptyAnchors(paragraph.sectionPath).has(ordinalId) ? 'EMPTY_PARAGRAPH' : 'NO_TEXT_OBJECT')
     }
   }
 
@@ -578,7 +625,8 @@ export async function measureEditingCoverage(path) {
     }
   }
 
-  // 4) 표 구조: 안전한 셀 하나를 골라 행 추가·열 추가 plan을 모두 만들 수 있는지 확인한다.
+  // 4) 표 구조: 안전한 셀 하나를 골라 행 추가·열 추가 plan을 모두 만들 수 있는지 확인한다. 행 추가(`tableRowEditable`)와
+  //    열 추가(`tableColumnEditable`)는 따로도 센다(2026-12-05, A0).
   for (const table of structure.tables) {
     const cell = table.cells.find((candidate) => cellAnchor.has(candidate))
     let reason
@@ -586,8 +634,11 @@ export async function measureEditingCoverage(path) {
     else {
       const run = cellAnchor.get(cell)
       const selection = collapsed(run.sectionPath, run.textNodeId)
-      reason = attempt('table_patch', () => core.planInsertTableRowAfter(sourcePackage, selection)) ??
-        attempt('table_patch', () => core.planInsertTableColumnAfter(sourcePackage, selection))
+      const rowReason = attempt('table_patch', () => core.planInsertTableRowAfter(sourcePackage, selection))
+      const columnReason = attempt('table_patch', () => core.planInsertTableColumnAfter(sourcePackage, selection))
+      if (!rowReason) metrics.tableRowEditable += 1
+      if (!columnReason) metrics.tableColumnEditable += 1
+      reason = rowReason ?? columnReason
     }
     if (reason) count(rejections.tableStructure, reason)
     else metrics.tableStructureEditable += 1
@@ -610,6 +661,7 @@ const SUM_KEYS = [
   'noteInsertEditable', 'noteInsertMismatch',
   'noTextParagraphs', 'noTextParagraphsEditable',
   'tableCells', 'tableCellsEditable', 'tableCellStyleEditable', 'tables', 'tableStructureEditable',
+  'tableRowEditable', 'tableColumnEditable',
   'tableCaretAnchors', 'tableCaretEditable',
   'characters', 'editableCharacters'
 ]
@@ -629,6 +681,8 @@ function withRatios(metrics) {
       noTextParagraphsEditable: ratio(metrics.noTextParagraphsEditable, metrics.noTextParagraphs),
       tableCellsEditable: ratio(metrics.tableCellsEditable, metrics.tableCells),
       tableStructureEditable: ratio(metrics.tableStructureEditable, metrics.tables),
+      tableRowEditable: ratio(metrics.tableRowEditable, metrics.tables),
+      tableColumnEditable: ratio(metrics.tableColumnEditable, metrics.tables),
       tableCaretEditable: ratio(metrics.tableCaretEditable, metrics.tableCaretAnchors),
       characterWeighted: ratio(metrics.editableCharacters, metrics.characters)
     }

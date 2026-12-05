@@ -28,7 +28,8 @@ export const KINDS = ['공문', '양식', '시험지', '보고서', '표중심',
 export const SAMPLE_KINDS = new Set(['rhwp샘플'])
 const SUMMED = [
   'textRuns', 'textEditable', 'charStyleEditable', 'paragraphs', 'paraStyleEditable', 'paragraphStructureEditable',
-  'paragraphStructureMismatch', 'noteInsertMismatch', 'tables', 'tableStructureEditable', 'tableCells', 'tableCellsEditable',
+  'paragraphStructureMismatch', 'noteInsertMismatch', 'tables', 'tableStructureEditable', 'tableRowEditable', 'tableColumnEditable',
+  'tableCells', 'tableCellsEditable',
   'characters', 'editableCharacters'
 ]
 
@@ -93,7 +94,9 @@ function withRatios(totals) {
     charStylePercent: ratio(totals.charStyleEditable, totals.textRuns),
     paraStylePercent: ratio(totals.paraStyleEditable, totals.paragraphs),
     paragraphStructurePercent: ratio(totals.paragraphStructureEditable, totals.paragraphs),
-    tableStructurePercent: ratio(totals.tableStructureEditable, totals.tables)
+    tableStructurePercent: ratio(totals.tableStructureEditable, totals.tables),
+    tableRowPercent: ratio(totals.tableRowEditable, totals.tables),
+    tableColumnPercent: ratio(totals.tableColumnEditable, totals.tables)
   }
 }
 
@@ -163,8 +166,15 @@ export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [
   const byKind = {}
   const byFormat = {}
   const reasons = {}
+  // 실제 문서(샘플 제외)의 Enter 거부 사유 전체(하위 사유까지, 2026-12-05 A0). `topReasons`는 상위 20개만 남는다.
+  const paragraphStructureReasons = {}
   for (const result of documents) {
-    if (!result.kinds.some((kind) => SAMPLE_KINDS.has(kind))) addInto(total, result.metrics)
+    if (!result.kinds.some((kind) => SAMPLE_KINDS.has(kind))) {
+      addInto(total, result.metrics)
+      for (const [reason, count] of Object.entries(result.reasons?.paragraphStructure ?? {})) {
+        paragraphStructureReasons[reason] = (paragraphStructureReasons[reason] ?? 0) + count
+      }
+    }
     addReasons(reasons, result.reasons)
     for (const kind of result.kinds) addInto(byKind[kind] ??= {}, result.metrics)
     // .hwpx 원본은 변환 없이 바로 편집하는 경로라 종류와 따로 묶는다(샘플은 `rhwp샘플 hwpx`처럼 따로).
@@ -181,6 +191,7 @@ export async function measureRealCorpus({ rhwpCore, kinds = [], excludeKinds = [
     byKind: Object.fromEntries(Object.entries(byKind).map(([kind, totals]) => [kind, withRatios(totals)])),
     byFormat: Object.fromEntries(Object.entries(byFormat).map(([format, totals]) => [format, withRatios(totals)])),
     topReasons: Object.entries(reasons).sort((left, right) => right[1] - left[1]).slice(0, 20),
+    paragraphStructureReasons: Object.fromEntries(Object.entries(paragraphStructureReasons).sort((left, right) => right[1] - left[1])),
     documents: documents.map(({ reasons: _reasons, ...rest }) => ({ ...rest, metrics: withRatios(rest.metrics) }))
   }
 }
@@ -194,7 +205,7 @@ function formatSummary(report) {
     `글자모양 ${totals.charStylePercent ?? '-'}%`,
     `문단모양 ${totals.paraStylePercent ?? '-'}%`,
     `Enter ${totals.paragraphStructurePercent ?? '-'}%`,
-    `표구조 ${totals.tableStructureEditable}/${totals.tables}`,
+    `표구조 ${totals.tableStructureEditable}/${totals.tables}(행 ${totals.tableRowEditable ?? '-'}·열 ${totals.tableColumnEditable ?? '-'})`,
     `불일치 ${totals.paragraphStructureMismatch + totals.noteInsertMismatch}`
   ].join(' · ')
   const lines = [`실제 문서 ${report.realDocumentCount ?? report.documentCount}종(전체 ${report.documentCount}종) · rhwp ${report.rhwpVersion}`, ...(report.realDocumentCount === 0 ? [] : [line('합계(샘플 제외)', report.total)])]

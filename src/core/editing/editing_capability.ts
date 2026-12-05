@@ -383,18 +383,35 @@ function siblingStructure(
 }
 
 /**
- * 셀이 구조 command(행·열 추가/삭제, 병합·분할, 셀 style, 문단 나눔·병합)의 대상이 될 수 있는지.
- * text 입력은 이 조건과 무관하게 source anchor가 있는 run이면 허용한다.
+ * 셀이 구조 command 대상이 아닌 이유(`cellStructureBlockers`). 순서는 고정이다.
+ * - `nested`: 셀 안에 다시 든 표(안쪽 표)의 셀
+ * - `merged`: 행·열 병합 셀(rowSpan·colSpan이 1이 아님)
+ * - `header`: 머리글 셀
+ * - `multi-run`: 글자 run이 여러 개인 문단이 있다
+ * - `empty-sibling`: `hp:t`가 없는 빈 문단(합성 anchor)이 있다
+ * - `object-sibling`: 개체(표·그림·수식 등)가 들어 글자 anchor만으로 되지 않은 문단이 있다
  */
-function isStructureEditableCell(cell: ViewerTableCell, paragraphTexts: ReadonlyArray<ViewerText[] | undefined>): boolean {
-  return (
-    !cell.header &&
-    cell.rowSpan === 1 &&
-    cell.columnSpan === 1 &&
-    paragraphTexts.length > 0 &&
-    // 빈 문단 합성 anchor가 있는 셀은 문단 나눔·행열 command가 쓸 `hp:t`가 없으므로 text 전용으로 둔다.
-    paragraphTexts.every((texts) => texts?.length === 1 && !isEmptyParagraphAnchorId(texts[0].sourceAnchor?.textNodeId))
-  )
+export type CellStructureBlocker = 'nested' | 'merged' | 'header' | 'multi-run' | 'empty-sibling' | 'object-sibling'
+
+/**
+ * 셀이 구조 command(행·열 추가/삭제, 병합·분할, 셀 style)의 대상이 될 수 없는 이유 목록. 비었으면 대상이다.
+ * text 입력은 이 조건과 무관하게 source anchor가 있는 run이면 허용한다. 편집 coverage 측정도 같은 함수로 사유를 센다.
+ */
+export function cellStructureBlockers(cell: ViewerTableCell, nested: boolean): CellStructureBlocker[] {
+  const paragraphTexts = cell.paragraphs.map(editableTexts)
+  const blockers: CellStructureBlocker[] = []
+  if (nested) blockers.push('nested')
+  if (cell.rowSpan !== 1 || cell.columnSpan !== 1) blockers.push('merged')
+  if (cell.header) blockers.push('header')
+  if (paragraphTexts.some((texts) => texts && texts.length > 1)) blockers.push('multi-run')
+  // 빈 문단 합성 anchor가 있는 셀은 행열 command가 쓸 `hp:t`가 없으므로 text 전용으로 둔다.
+  if (paragraphTexts.some((texts) => isEmptyParagraphTexts(texts))) blockers.push('empty-sibling')
+  if (!paragraphTexts.length || paragraphTexts.some((texts) => !texts)) blockers.push('object-sibling')
+  return blockers
+}
+
+function isStructureEditableCell(cell: ViewerTableCell, nested: boolean): boolean {
+  return cellStructureBlockers(cell, nested).length === 0
 }
 
 /**
@@ -407,7 +424,7 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
     if (cell.splitTop || cell.splitBottom || !cell.paragraphs.length) return []
     const cellScope = `${sectionPath}:table-cell:${cell.sourceCellId ?? `${table.id}:r${cell.row}c${cell.column}`}`
     const paragraphTexts = cell.paragraphs.map(editableTexts)
-    const cellStructureEditable = !nested && isStructureEditableCell(cell, paragraphTexts)
+    const cellStructureEditable = isStructureEditableCell(cell, nested)
     const paragraphScope = (paragraph: ViewerParagraph) => `${cellScope}:paragraph:${paragraph.id}`
     // 구조 편집이 되는 셀 안에서도 개체가 든 문단은 문단 나눔·병합·여러 문단 범위에서 빠진다.
     const structure = cellStructureEditable ? cellParagraphStructure(cell.paragraphs, cellScope) : undefined

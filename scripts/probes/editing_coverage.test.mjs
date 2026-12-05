@@ -8,6 +8,7 @@ import { loadGenerator, publicFixtureRoot } from '../corpus/corpus_runtime.mjs'
 import { prepareCorpusFixture } from '../corpus/public_corpus.mjs'
 import {
   aggregateCoverage,
+  capabilityStructureReason,
   measureEditingCoverage,
   normalizeRejection
 } from '../corpus/editing_coverage.mjs'
@@ -33,6 +34,25 @@ const COUNT_KEYS = [
   'tableCaretAnchors', 'tableCaretEditable',
   'characters', 'editableCharacters'
 ]
+// 셀 사유 합성 fixture의 Enter 거부 사유와 행·열 추가 수. 일반 셀 문단 둘만 Enter를 받는다. 구역 정의가 든 첫 문단은
+// `PARAGRAPH_HAS_OBJECT`, 글자와 안쪽 표가 든 셀 문단은 `capability: TABLE_PARAGRAPH`, 표만 든 본문 문단 7개는 `TABLE_PARAGRAPH`,
+// run만 있는 빈 셀 문단은 `EMPTY_PARAGRAPH`, 수식만 든 셀 문단은 `NO_TEXT_OBJECT`다.
+const CELL_FIXTURE_REASONS = {
+  'capability: PARAGRAPH_HAS_OBJECT': 1,
+  'capability: TABLE_CELL_STRUCTURE:empty-sibling': 1,
+  'capability: TABLE_CELL_STRUCTURE:header': 1,
+  'capability: TABLE_CELL_STRUCTURE:merged': 1,
+  'capability: TABLE_CELL_STRUCTURE:multi-run': 1,
+  'capability: TABLE_CELL_STRUCTURE:nested': 1,
+  'capability: TABLE_CELL_STRUCTURE:object-sibling': 1,
+  'capability: TABLE_PARAGRAPH': 1,
+  EMPTY_PARAGRAPH: 1,
+  NO_TEXT_OBJECT: 1,
+  TABLE_PARAGRAPH: 7
+}
+// 일반 표 하나만 행·열 추가를 모두 받는다. 일반 셀이 있지만 안쪽 표가 든 표는 둘 다 거부한다.
+const CELL_FIXTURE_TABLES = { row: 1, column: 1, both: 1 }
+
 const pick = (metrics) => Object.fromEntries(COUNT_KEYS.map((key) => [key, metrics[key]]))
 
 test('편집 coverage는 합성 fixture 2종의 개수와 거부 사유를 정확히 센다', async () => {
@@ -151,6 +171,76 @@ test('편집 coverage는 hp:t 없는 빈 문단·셀을 합성 anchor 첫 입력
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+// 셀이 닫힌 이유(`TABLE_CELL_STRUCTURE` 하위 사유)를 하나씩 담은 합성 section. 글자는 사유 이름이 아닌 한 글자다.
+const cellParagraph = (body) => `<hp:p paraPrIDRef="0">${body}</hp:p>`
+const textRun = (text) => `<hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run>`
+const tableCell = (column, paragraphs, { colSpan = 1, header = false, width = 3000 } = {}) =>
+  `<hp:tc borderFillIDRef="1" header="${header ? 1 : 0}"><hp:cellAddr colAddr="${column}" rowAddr="0"/><hp:cellSpan colSpan="${colSpan}" rowSpan="1"/>` +
+  `<hp:cellSz width="${width}" height="1000"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/><hp:subList>${paragraphs.join('')}</hp:subList></hp:tc>`
+const tableXml = (id, colCnt, cells) =>
+  `<hp:tbl id="${id}" rowCnt="1" colCnt="${colCnt}" pageBreak="CELL"><hp:sz width="${colCnt * 3000}" height="1000"/><hp:tr>${cells.join('')}</hp:tr></hp:tbl>`
+const tableParagraph = (table) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${table}</hp:run></hp:p>`
+
+function cellReasonSection() {
+  const nested = tableXml('inner', 1, [tableCell(0, [cellParagraph(textRun('다'))])])
+  const tables = [
+    // 행·열 추가가 되는 일반 표
+    tableXml('plain', 1, [tableCell(0, [cellParagraph(textRun('하'))])]),
+    // 일반 셀과,글자와 안쪽 표가 든 문단만 있는 셀(object-sibling). 안쪽 표 셀은 nested.
+    tableXml('plain-and-nested', 2, [
+      tableCell(0, [cellParagraph(textRun('가'))]),
+      tableCell(1, [cellParagraph(`<hp:run charPrIDRef="0"><hp:t>나</hp:t>${nested}</hp:run>`)])
+    ]),
+    tableXml('merged', 2, [tableCell(0, [cellParagraph(textRun('라'))], { colSpan: 2, width: 6000 })]),
+    tableXml('header', 1, [tableCell(0, [cellParagraph(textRun('마'))], { header: true })]),
+    tableXml('multi-run', 1, [tableCell(0, [cellParagraph(textRun('바') + textRun('사'))])]),
+    tableXml('empty-sibling', 1, [tableCell(0, [cellParagraph(textRun('아')), cellParagraph('<hp:run charPrIDRef="0"/>')])]),
+    tableXml('object-sibling', 1, [tableCell(0, [
+      cellParagraph(textRun('자')),
+      cellParagraph('<hp:run charPrIDRef="0"><hp:equation id="90"><hp:script>x</hp:script></hp:equation></hp:run>')
+    ])])
+  ]
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p id="1" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="20000" height="20000"><hp:margin left="1000" right="1000" top="1000" bottom="1000" header="300" footer="300"/></hp:pagePr></hp:secPr><hp:t>머리</hp:t></hp:run></hp:p>
+  ${tables.map(tableParagraph).join('\n  ')}
+</hs:sec>`
+}
+
+async function cellReasonFixture(directory) {
+  const base = prepareCorpusFixture(await manifestFixture('list-markers'), { generator: loadGenerator(), directory, publicRoot: publicFixtureRoot })
+  const zip = new AdmZip(base)
+  zip.updateFile('Contents/section0.xml', Buffer.from(cellReasonSection(), 'utf8'))
+  const path = join(directory, 'cell-reasons.hwpx')
+  zip.writeZip(path)
+  return path
+}
+
+test('편집 coverage는 Enter 셀 gate 하위 사유·글자 없는 문단·행/열 추가를 따로 센다', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'han-flow-editing-coverage-cells-'))
+  try {
+    const metrics = await measureEditingCoverage(await cellReasonFixture(directory))
+    const reasons = metrics.rejectionReasons.paragraphStructure
+    assert.deepEqual(reasons, CELL_FIXTURE_REASONS)
+    // 하위 사유까지 모든 Enter 거부를 세므로 합은 (문단 - Enter 가능 문단)이다.
+    assert.equal(Object.values(reasons).reduce((sum, value) => sum + value, 0), metrics.paragraphs - metrics.paragraphStructureEditable)
+    assert.equal(metrics.paragraphStructureMismatch, 0)
+    assert.equal(metrics.tables, 8)
+    assert.deepEqual(
+      { row: metrics.tableRowEditable, column: metrics.tableColumnEditable, both: metrics.tableStructureEditable },
+      CELL_FIXTURE_TABLES
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('셀 gate 거부 사유는 셀이 닫힌 이유를 고정 순서로 붙인다', () => {
+  assert.equal(capabilityStructureReason('TABLE_CELL_STRUCTURE', ['nested', 'multi-run']), 'TABLE_CELL_STRUCTURE:nested+multi-run')
+  assert.equal(capabilityStructureReason('TABLE_CELL_STRUCTURE', []), 'TABLE_CELL_STRUCTURE:unknown')
+  assert.equal(capabilityStructureReason('PARAGRAPH_HAS_OBJECT', ['nested']), 'PARAGRAPH_HAS_OBJECT')
 })
 
 test('거부 사유는 가변 anchor·tag 정보를 버리고 첫 문장만 남긴다', () => {
