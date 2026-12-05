@@ -24,7 +24,7 @@ async function main() {
     jobs.push({ input: join(folder, 'start.hwpx'), pdf: join(folder, 'start.pdf') })
     for (const row of document.scenarios) {
       for (const engine of ['rhwp', 'hanflow']) {
-        if (!row[engine].applied) continue
+        if (!row[engine]?.applied) continue
         jobs.push({ input: join(folder, `${row.scenario}.${engine}.hwpx`), pdf: join(folder, `${row.scenario}.${engine}.pdf`) })
       }
     }
