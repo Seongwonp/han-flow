@@ -149,6 +149,7 @@
     "corpus:visual": "node scripts/corpus/hancom_visual_check.mjs",
     "corpus:render-diff": "node scripts/corpus/hanflow_render_diff.mjs",
     "corpus:editing-coverage": "node scripts/corpus/editing_coverage.mjs",
+    "corpus:stage2-hancom": "node scripts/corpus/stage2_hancom.mjs",
     "verify:hwp-matrix": "node scripts/verify_hwp_matrix.mjs",
     "verify:pdf": "node scripts/verify_pdf.mjs",
     "fixture:v3-acceptance": "node scripts/create_v3_acceptance_bundle.mjs",
