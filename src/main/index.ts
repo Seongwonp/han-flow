@@ -1264,7 +1264,8 @@ function captureVisualState(window: BrowserWindow): void {
       return
     }
     if (!editTriggered && editText) {
-      editTriggered = true      stableSamples = 0
+      editTriggered = true
+      stableSamples = 0
       previousSignature = ''
       editProbe = await window.webContents.executeJavaScript(`(async () => {
         let phase = 'edit-button'
