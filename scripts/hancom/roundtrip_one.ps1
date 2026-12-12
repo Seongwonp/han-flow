@@ -10,7 +10,6 @@ $result = [ordered]@{ input = $InputPath; opened = $false; pages = -1; nonWhites
 $hwp = $null
 try {
   $hwp = New-Object -ComObject HWPFrame.HwpObject
-  try { [void]$hwp.RegisterModule('FilePathCheckDLL', 'FilePathCheckerModule') } catch {}
   $hwp.XHwpWindows.Item(0).Visible = $false
   $format = if ($InputPath.ToLower().EndsWith('.hwpx')) { 'HWPX' } else { 'HWP' }
   $result.opened = [bool]$hwp.Open($InputPath, $format, 'forceopen:true;suspendpassword:true;versionwarning:false')

@@ -6,7 +6,6 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $jobs = Get-Content -LiteralPath $JobsPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $hwp = New-Object -ComObject HWPFrame.HwpObject
-try { [void]$hwp.RegisterModule('FilePathCheckDLL', 'FilePathCheckerModule') } catch {}
 $hwp.XHwpWindows.Item(0).Visible = $false
 $index = 0
 foreach ($job in $jobs) {
