@@ -734,6 +734,33 @@ function decodeImage(node: OrderedXmlNode, context: Pick<DecodeContext, 'objectH
   }
 }
 
+/** 문단 글자 수(`hp:lineseg textpos` 단위). 탭·줄 바꿈·공백 기호는 한 글자, 그 밖의 control은 세지 않는다(낡음을 넉넉히 잡는다). */
+function paragraphTextLength(node: OrderedXmlNode): number {
+  if (node.name === '#text') return (node.text ?? '').length
+  if (node.name === 'hp:tab' || node.name === 'hp:lineBreak' || node.name === 'hp:nbSpace' || node.name === 'hp:fwSpace') return 1
+  if (node.name !== 'hp:p' && node.name !== 'hp:run' && node.name !== 'hp:t') return 0
+  return node.children.reduce((sum, item) => sum + paragraphTextLength(item), 0)
+}
+
+/**
+ * 한/글 줄 배치로 본 셀 높이(안쪽 여백 포함). 셀 subList 문단마다 `hp:lineseg`의 `vertpos`(subList 안 누적 위치)+`vertsize` 가운데
+ * 가장 큰 값이 내용 높이다. 문단 하나라도 줄 배치가 없거나(새로 만든 문단) 낡았으면(여러 줄인데 마지막 줄 시작 `textpos`가 지금 글자 수
+ * 이상이다: 글자를 지워 줄이 줄었다) undefined라 선언 높이와 화면 측정만 쓴다.
+ */
+function cellLayoutHeight(subList: OrderedXmlNode, margin: { top: number; bottom: number }): number | undefined {
+  const paragraphs = children(subList, 'hp:p')
+  if (!paragraphs.length) return undefined
+  let bottom = 0
+  for (const paragraph of paragraphs) {
+    const lineSegments = child(paragraph, 'hp:linesegarray')
+    const segments = lineSegments ? children(lineSegments, 'hp:lineseg') : []
+    if (!segments.length) return undefined
+    if (segments.length > 1 && num(segments[segments.length - 1].attributes.textpos) >= paragraphTextLength(paragraph)) return undefined
+    for (const segment of segments) bottom = Math.max(bottom, num(segment.attributes.vertpos) + num(segment.attributes.vertsize))
+  }
+  return bottom > 0 ? bottom + margin.top + margin.bottom : undefined
+}
+
 function decodeTable(
   node: OrderedXmlNode,
   id: string,
@@ -748,14 +775,18 @@ function decodeTable(
       const subList = child(cell, 'hp:subList')
       const column = num(address?.attributes.colAddr ?? String(cellIndex))
       const actualRow = num(address?.attributes.rowAddr ?? String(rowIndex))
+      const declaredHeight = num(cellSize?.attributes.height)
+      const margin = box(child(cell, 'hp:cellMargin'))
+      const layoutHeight = subList ? cellLayoutHeight(subList, margin) : undefined
       return {
         row: actualRow,
         column,
         rowSpan: num(span?.attributes.rowSpan) || 1,
         columnSpan: num(span?.attributes.colSpan) || 1,
         width: num(cellSize?.attributes.width),
-        height: num(cellSize?.attributes.height),
-        margin: box(child(cell, 'hp:cellMargin')),
+        height: declaredHeight,
+        ...(layoutHeight !== undefined && layoutHeight > declaredHeight ? { layoutHeight } : {}),
+        margin,
         borderFillId: cell.attributes.borderFillIDRef,
         verticalAlign: subList?.attributes.vertAlign,
         header: cell.attributes.header === '1',

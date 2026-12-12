@@ -222,6 +222,10 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
   // 실행 취소·다시 실행·저장은 진행 중인 command 뒤에 차례로 돌아 pending으로 끄지 않는다.
   const inputPending = Boolean(editing) && isEditingInputPending
   const isEditing = Boolean(editing)
+  // 저장은 바뀐 내용이 있을 때만 켠다. 꺼져 있을 때 고장으로 보이지 않게 그 까닭을 title·aria에 적는다.
+  const saveEnabled = Boolean(editing?.isDirty || inputPending)
+  const saveDisabledHint = isEditing ? '바뀐 내용이 없어 저장할 것이 없습니다.' : '편집 시작을 누르면 저장할 수 있습니다.'
+  const saveTitle = saveEnabled ? `다른 이름으로 저장 (${shortcutLabel('S', shortcutPlatform)})` : `다른 이름으로 저장 — ${saveDisabledHint}`
   // 편집 중이 아니면 서식·표 control은 모두 끈다.
   const characterStyleAvailable = isEditing && characterStyleState
   const paragraphStyleAvailable = isEditing && paragraphStyleState
@@ -276,7 +280,7 @@ export function ViewerToolbar(props: ViewerToolbarProps) {
         <button aria-label="문서 열기" title="문서 열기" className="viewer-ribbon-wide" onClick={onChooseFile}><span className="viewer-ribbon-icon" aria-hidden="true">📂</span><span>열기</span></button>
         <button aria-label="새 창" title="새 창 열기" className="viewer-ribbon-wide" onClick={onOpenNewWindow}><span className="viewer-ribbon-icon" aria-hidden="true">❐</span><span>새 창</span></button>
       </>)}
-      {group('저장', <button aria-label="HWPX 변경본 저장" title={`다른 이름으로 저장 (${shortcutLabel('S', shortcutPlatform)})`} className="viewer-ribbon-save" onMouseDown={keepCaret} onClick={onSaveEditing} disabled={!(editing?.isDirty || inputPending)}><span className="viewer-ribbon-icon" aria-hidden="true">⇩</span><span>다른 이름으로 저장</span></button>, { className: 'viewer-ribbon-file-group' })}
+      {group('저장', <button aria-label="HWPX 변경본 저장" title={saveTitle} aria-description={saveEnabled ? undefined : saveDisabledHint} className="viewer-ribbon-save" onMouseDown={keepCaret} onClick={onSaveEditing} disabled={!saveEnabled}><span className="viewer-ribbon-icon" aria-hidden="true">⇩</span><span>다른 이름으로 저장</span></button>, { className: 'viewer-ribbon-file-group' })}
       {group('내보내기', <button aria-label="PDF로 내보내기" title="PDF로 내보내기" className="viewer-ribbon-wide" onClick={onExportPdf} disabled={!hasDocument || printing || documentLoading}><span className="viewer-ribbon-icon" aria-hidden="true">⎙</span><span>PDF로 내보내기</span></button>)}
     </>,
     편집: <>

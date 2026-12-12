@@ -9,7 +9,8 @@ import {
   editingErrorStatus,
   editingSelectionProjectionStatus,
   editingStatusTone,
-  isEditingEngineFailure
+  isEditingEngineFailure,
+  paragraphStructureActionLabel
 } from '../../src/renderer/src/editing_error_status'
 
 function transported(error: EditingErrorPayload): unknown {
@@ -76,6 +77,13 @@ describe('renderer 편집 오류 안내', () => {
     expect(editingStatusTone('글자 모양 제한 · 여러 run 선택')).toBe('warning')
     expect(editingStatusTone('저장 실패 · 변경 내용은 유지했습니다.')).toBe('error')
     expect(editingStatusTone('편집 준비 완료')).toBe('normal')
+  })
+
+  test('문단 구조 제한 문구는 Enter(나눔)와 경계 Backspace·Delete(병합)를 나눠 적는다', () => {
+    expect(editingCapabilityStatus(paragraphStructureActionLabel('split'), 'PARAGRAPH_HAS_OBJECT')).toContain('문단 나눔(Enter)을 적용할 수 없습니다')
+    expect(editingCapabilityStatus(paragraphStructureActionLabel('mergePrevious'), 'PARAGRAPH_HAS_OBJECT')).toContain('문단 병합(Backspace·Delete)을 적용할 수 없습니다')
+    expect(paragraphStructureActionLabel('mergeNext')).toBe('문단 병합(Backspace·Delete)')
+    expect(paragraphStructureActionLabel()).toBe('문단 나눔·병합')
   })
 
   test('표 셀 구조 제한과 stale selection 복구를 구체적으로 안내한다', () => {

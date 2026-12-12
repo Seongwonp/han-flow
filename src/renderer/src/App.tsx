@@ -71,7 +71,8 @@ import {
   editingErrorStatus,
   editingSelectionProjectionStatus,
   editingStatusTone,
-  isEditingEngineFailure
+  isEditingEngineFailure,
+  paragraphStructureActionLabel
 } from './editing_error_status'
 import {
   moveParagraphEditorSelection,
@@ -1043,7 +1044,7 @@ interface ParagraphEditingProps {
     inputType: 'deleteContentBackward' | 'deleteContentForward',
     timestamp: number
   ) => void
-  onParagraphStructureUnavailable: (reason?: EditingCapabilityReason) => void
+  onParagraphStructureUnavailable: (reason?: EditingCapabilityReason, action?: ParagraphStructureAction) => void
   onHistory?: (direction: HistoryDirection) => void
   tableCellSelection?: TableCellSelection
   onTableCellSelectionChange: (selection: TableCellSelection) => void
@@ -1290,7 +1291,8 @@ function ParagraphBody({
   const surfaceGate = (textNodeId: string): ParagraphStructureGate => anchorStructureGate(paragraph, structureGate, textNodeId)
   const paragraphStructureUnavailable = (gate: ParagraphStructureGate) => (action: ParagraphStructureAction) => {
     activeEditing?.onParagraphStructureUnavailable(
-      emptyParagraph && !objectTexts && action !== 'split' ? 'EMPTY_PARAGRAPH' : action === 'split' ? gate.split : gate[action] ?? gate.split
+      emptyParagraph && !objectTexts && action !== 'split' ? 'EMPTY_PARAGRAPH' : action === 'split' ? gate.split : gate[action] ?? gate.split,
+      action
     )
   }
   const editorHost = () => activeEditing?.editorHostRef?.current ?? paragraphRef.current
@@ -2874,10 +2876,10 @@ export default function App() {
     [document, editingSelection]
   )
   const paragraphStructureReason = editingCapabilityState.paragraphStructure.reason
-  const paragraphStructureUnavailable = useCallback((reason?: EditingCapabilityReason) => {
+  const paragraphStructureUnavailable = useCallback((reason?: EditingCapabilityReason, action?: ParagraphStructureAction) => {
     setEditingStatus(
       editingCapabilityStatus(
-        '문단 나눔·병합',
+        paragraphStructureActionLabel(action),
         reason ?? (paragraphStructureReason === 'EMPTY_PARAGRAPH' ? 'EMPTY_PARAGRAPH' : 'TABLE_CELL_STRUCTURE')
       ) ?? '편집 중'
     )

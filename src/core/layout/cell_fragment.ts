@@ -99,7 +99,9 @@ export function cellHeightLimit(table: Pick<ViewerTable, 'repeatHeader' | 'rows'
   return Math.floor(available * CELL_HEIGHT_PAGE_RATIO)
 }
 
-export function cellMinimumHeight(cell: Pick<ViewerTableCell, 'height' | 'splitTop' | 'splitBottom'>, limit?: number): number | undefined {
+export function cellMinimumHeight(cell: Pick<ViewerTableCell, 'height' | 'layoutHeight' | 'splitTop' | 'splitBottom'>, limit?: number): number | undefined {
   if (cell.splitTop || cell.splitBottom || !(cell.height > 0)) return undefined
-  return limit !== undefined && limit > 0 ? Math.min(cell.height, limit) : cell.height
+  // 한/글이 내용 때문에 키워 그린 셀은 그 높이를 최소로 둔다(화면 글꼴이 더 짧아도 한/글과 같은 크기). 더 길면 측정대로 늘어난다.
+  const height = Math.max(cell.height, cell.layoutHeight ?? 0)
+  return limit !== undefined && limit > 0 ? Math.min(height, limit) : height
 }

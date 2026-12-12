@@ -221,6 +221,13 @@ describe('리본 탭 markup', () => {
     const clean = { ...editingSession, revision: 1, savedRevision: 1, canUndo: false, isDirty: false }
     const idle = render({ editing: clean, defaultRibbonTab: '편집' })
     expect(control(idle, '실행 취소')).toMatch(/\sdisabled=/u)
+    // 바뀐 내용이 없어 저장이 꺼져 있으면 고장이 아니라 저장할 것이 없다고 알린다.
+    expect(control(idle, 'HWPX 변경본 저장')).toMatch(/\sdisabled=/u)
+    expect(control(idle, 'HWPX 변경본 저장')).toContain('title="다른 이름으로 저장 — 바뀐 내용이 없어 저장할 것이 없습니다."')
+    expect(control(idle, 'HWPX 변경본 저장')).toContain('aria-description="바뀐 내용이 없어 저장할 것이 없습니다."')
+    const dirty = control(render({ editing: editingSession, defaultRibbonTab: '편집' }), 'HWPX 변경본 저장')
+    expect(dirty).not.toContain('aria-description=')
+    expect(dirty).toContain('title="다른 이름으로 저장 (Ctrl+S)"')
     const buffered = render({ editing: clean, editingInputPending: true, defaultRibbonTab: '편집' })
     expect(control(buffered, '실행 취소')).not.toMatch(/\sdisabled=/u)
     expect(control(buffered, 'HWPX 변경본 저장')).not.toMatch(/\sdisabled=/u)

@@ -197,6 +197,34 @@ export function createSplitNestedTableHwpx(directory: string, fileName = 'han-fl
   return path
 }
 
+/**
+ * 한/글이 내용 때문에 키워 그린 셀(줄 배치가 선언 높이 `hp:cellSz`보다 길다)이 든 1행 4열 표. 셀마다:
+ * 0 키운 셀(두 줄, 줄 배치 2000 + 여백 200 > 선언 1000), 1 글자를 지워 줄 배치가 낡은 셀(마지막 줄 시작 textpos 3 ≥ 글자 2),
+ * 2 줄 배치 없는 셀(새로 만든 문단), 3 내용이 선언 높이보다 짧은 셀. `hp:sz` 높이는 한/글처럼 키운 크기(2200)다.
+ */
+export function createGrownCellTableHwpx(directory: string, fileName = 'han-flow-grown-cell-table.hwpx'): string {
+  const twoLines = '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000"/><hp:lineseg textpos="3" vertpos="1000" vertsize="1000"/></hp:linesegarray>'
+  const cellXml = (column: number, text: string, lineSegments: string) =>
+    `<hp:tc borderFillIDRef="1"><hp:cellAddr colAddr="${column}" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1000"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run>${lineSegments}</hp:p></hp:subList></hp:tc>`
+  const cells = [
+    cellXml(0, '가나다라마바', twoLines),
+    cellXml(1, '가나', twoLines),
+    cellXml(2, '가나다라마바', ''),
+    cellXml(3, '가', '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="600"/></hp:linesegarray>')
+  ].join('')
+  const section = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="14000" height="21000"><hp:margin left="1000" right="1000" top="1000" bottom="1000" header="300" footer="300"/></hp:pagePr></hp:secPr><hp:tbl id="grown-cell-table" rowCnt="1" colCnt="4" pageBreak="CELL" repeatHeader="1" noAdjust="1"><hp:sz width="12000" height="2200"/><hp:pos treatAsChar="1" flowWithText="1" vertRelTo="PARA"/><hp:tr>${cells}</hp:tr></hp:tbl></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="2200"/></hp:linesegarray></hp:p>
+</hs:sec>`
+  const path = join(directory, fileName)
+  const zip = new AdmZip()
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(section))
+  zip.writeZip(path)
+  return path
+}
+
 export function createTableColumnHwpx(directory: string, fileName = 'han-flow-table-column.hwpx'): string {
   const path = join(directory, fileName)
   const zip = new AdmZip(undefined, { noSort: true })

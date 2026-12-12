@@ -15,6 +15,16 @@ export function isEditingEngineFailure(reason: unknown): boolean {
   return isEditingEngineFailureCode(readEditingError(reason)?.code)
 }
 
+/**
+ * 문단 구조 command를 막았을 때 상태 문구에 쓸 동작 이름. Enter(나눔)와 문단 경계 Backspace·Delete(병합)는 같은 gate를 쓰지만 사용자가
+ * 어느 키 때문에 막혔는지 알 수 있게 나눠 적는다. 동작을 모르면 옛 문구(`문단 나눔·병합`) 그대로다.
+ */
+export function paragraphStructureActionLabel(action?: 'split' | 'mergePrevious' | 'mergeNext'): string {
+  if (action === 'split') return '문단 나눔(Enter)'
+  if (action === 'mergePrevious' || action === 'mergeNext') return '문단 병합(Backspace·Delete)'
+  return '문단 나눔·병합'
+}
+
 export function editingErrorStatus(action: string, reason: unknown): string | null {
   const error = readEditingError(reason)
   if (!error) {

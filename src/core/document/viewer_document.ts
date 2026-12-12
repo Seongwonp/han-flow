@@ -455,6 +455,12 @@ export interface ViewerTableCell {
   columnSpan: number
   width: HwpUnit
   height: HwpUnit
+  /**
+   * 한/글이 저장한 줄 배치(`hp:linesegarray`)로 본 셀 높이(안쪽 여백 포함)가 선언 높이(`hp:cellSz height`)보다 클 때만 그 값.
+   * 한/글은 내용이 선언 높이를 넘으면 셀을 키워 그리고(`hp:sz`도 키운 크기다) `hp:cellSz`는 그대로 둔다. 셀의 모든 문단에 줄 배치가
+   * 있고 편집으로 낡지 않았을 때만 둔다(viewer decoder `cellLayoutHeight`).
+   */
+  layoutHeight?: HwpUnit
   margin: BoxSpacing
   borderFillId?: string
   verticalAlign?: string
