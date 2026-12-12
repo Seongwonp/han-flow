@@ -35,7 +35,7 @@ export function ViewerStage({
   return <section ref={stageRef} className="viewer-stage" onWheel={onWheel} onScroll={onScroll}>
     {loading && <div className="viewer-empty">문서를 해석하는 중…</div>}
     {error && <div className="viewer-empty viewer-error" data-error-code={errorCode ?? undefined}>{error}<button onClick={onChooseFile}>다른 파일 열기</button></div>}
-    {!loading && !error && !hasDocument && <div className="viewer-empty"><div className="viewer-drop-icon">한</div><h1>HWP 또는 HWPX를 여기에 놓으세요</h1><p>읽기 전용으로 안전하게 엽니다.</p><button onClick={onChooseFile}>파일 선택</button></div>}
+    {!loading && !error && !hasDocument && <div className="viewer-empty"><div className="viewer-drop-icon">한</div><h1>HWP 또는 HWPX를 여기에 놓으세요</h1><p>읽기 전용으로 안전하게 엽니다.</p><button onClick={onChooseFile}>파일 선택</button><p className="viewer-notice">본 제품은 한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.</p></div>}
     {children}
   </section>
 }

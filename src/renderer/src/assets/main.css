@@ -189,6 +189,7 @@ button { font: inherit; }
 .viewer-conversion-report ul { margin: 2px 0 0; padding-left: 18px; }
 .viewer-empty { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #4d5560; }
 .viewer-empty h1, .viewer-empty p { margin: 0; }
+.viewer-empty .viewer-notice { margin-top: 12px; font-size: 11px; color: #8a8f98; }
 .viewer-empty button { padding: 0 16px; }
 .viewer-drop-icon { width: 76px; height: 92px; display: grid; place-items: center; background: white; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,.15); color: #335eea; font-weight: 800; }
 .viewer-error { color: #a12626; }

@@ -218,6 +218,7 @@ describe('viewer shell components', () => {
     }, createElement('div', { 'data-page-stack': true }, 'pages')))
 
     expect(empty).toContain('HWP 또는 HWPX를 여기에 놓으세요')
+    expect(empty).toContain('한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.')
     expect(loaded).toContain('data-page-stack="true"')
     expect(loaded).not.toContain('viewer-empty')
   })

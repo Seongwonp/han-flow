@@ -51,6 +51,8 @@ Han-Flow는 개발·검증 중이며, **일반 사용자용 서명 설치본은 
 - [Windows 한/글 재열기 확인표](docs/v3_windows_round_trip_matrix.md)
 - [라이선스](LICENSE) · [외부 구성 요소 고지](THIRD_PARTY_NOTICES.md)
 
+본 제품은 한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+
 <details>
   <summary>개발자: 로컬 실행과 기본 검사</summary>
 
