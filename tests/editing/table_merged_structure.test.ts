@@ -194,19 +194,49 @@ describe('병합 표의 행·열(2단계 C3)', () => {
     const document = await decodeViewerDocument(source)
     expect(editingCapabilities(document, caretAt(source, 'C1')).tableStructure).toEqual({ available: true })
     expect(editingCapabilities(document, caretAt(source, 'H2')).tableStructure).toEqual({ available: true })
-    // A1·B1: 열에 가로 병합 H0이 걸친다. A2·B2: 행에 세로 병합이 걸친다. 세로·H0: 병합 셀 자신.
+    // A1·B1: 열에 가로 병합 H0이 걸친다. A2·B2: 행에 세로 병합이 걸친다. 세로·H0: 병합 셀 자신. 2단계 C4부터 일반 병합 경로가 받는다
+    // (한/글 기준 결과와 맞춘 규칙은 `table_merge_reference.test.ts`).
     for (const text of ['A1', 'B1', 'A2', 'B2', 'A3', '세로', 'H0']) {
-      expect({ text, state: editingCapabilities(document, caretAt(source, text)).tableStructure })
-        .toEqual({ text, state: { available: false, reason: 'TABLE_CELL_STRUCTURE' } })
-      expect(() => planInsertTableRowAfter(source, caretAt(source, text))).toThrow(MERGED_MESSAGE)
-      expect(() => planInsertTableColumnAfter(source, caretAt(source, text))).toThrow(MERGED_MESSAGE)
-      expect(() => planDeleteTableRow(source, caretAt(source, text))).toThrow(MERGED_MESSAGE)
-      expect(() => planDeleteTableColumn(source, caretAt(source, text))).toThrow(MERGED_MESSAGE)
+      expect({ text, state: editingCapabilities(document, caretAt(source, text)).tableStructure }).toEqual({ text, state: { available: true } })
+      expect(() => planInsertTableRowAfter(source, caretAt(source, text))).not.toThrow()
+      expect(() => planInsertTableColumnAfter(source, caretAt(source, text))).not.toThrow()
+      expect(() => planDeleteTableRow(source, caretAt(source, text))).not.toThrow()
     }
+    // H0(0–1열) 열을 지우면 3행(A3·B3)에 셀이 남지 않는다. 행 경계를 없애는 한/글 결과는 없어 거부한다.
+    expect(() => planDeleteTableColumn(source, caretAt(source, 'H0'))).toThrow(MERGED_MESSAGE)
     const table = findTable(document.sections[0].blocks.flatMap((block) => block.content), 'merged-table')!
     const c1 = table.rows[1].cells[2]
     expect(tableStructureBlockers(table, c1)).toEqual([])
-    expect(tableStructureBlockers(table, table.rows[1].cells[0])).toEqual(['merged-table'])
+    expect(tableStructureBlockers(table, table.rows[1].cells[0])).toEqual([])
+  })
+
+  test('병합이 걸친 행에 행을 넣으면 가로지르는 세로 병합 span을 늘린다', async () => {
+    const source = await openSource(directory, MERGED)
+    const plan = planInsertTableRowAfter(source, caretAt(source, 'A2'))
+    const { table, xml } = await applyAndCheck(source, plan.command, 'merged-table')
+    expect(xml).toContain('rowCnt="5" colCnt="3"')
+    expect(xml).toContain('<hp:sz width="9000" height="5000"/>')
+    expect(shape(table)).toEqual([
+      ['0,0:1x2 H0', '0,2:1x1 H2'],
+      ['1,0:1x1 A1', '1,1:1x1 B1', '1,2:1x1 C1'],
+      ['2,0:1x1 A2', '2,1:1x1 B2', '2,2:3x1 세로'],
+      ['3,0:1x1 ', '3,1:1x1 '],
+      ['4,0:1x1 A3', '4,1:1x1 B3']
+    ])
+    expect(xml).toContain('<hp:cellSz width="3000" height="3000"/>')
+  })
+
+  test('세로 병합의 시작 행을 지우면 병합 셀을 다음 행으로 옮기고 span을 줄인다', async () => {
+    const source = await openSource(directory, MERGED)
+    const plan = planDeleteTableRow(source, caretAt(source, 'A2'))
+    const { result, table, xml } = await applyAndCheck(source, plan.command, 'merged-table')
+    expect(xml).toContain('rowCnt="3" colCnt="3"')
+    expect(shape(table)).toEqual([
+      ['0,0:1x2 H0', '0,2:1x1 H2'],
+      ['1,0:1x1 A1', '1,1:1x1 B1', '1,2:1x1 C1'],
+      ['2,0:1x1 A3', '2,1:1x1 B3', '2,2:1x1 세로']
+    ])
+    expect(textAt(result.package, plan.selectionAfter.anchorTextNodeId)).toBe('A3')
   })
 
   test('열을 지우면 셀이 남지 않는 행이 생기는 표는 열 삭제를 거부하고 행·열 추가는 받는다', async () => {

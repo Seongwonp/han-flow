@@ -116,19 +116,20 @@ describe('복합 콘텐츠 셀이 있는 표의 행·열(2단계 C1)', () => {
     const xml = tableXml(after, 'complex-table')
 
     expect(xml).toContain('rowCnt="3" colCnt="2"')
-    expect(xml).toContain(`<hp:sz width="6000" height="${1000 + 1500 + 1500}"/>`)
+    // 새 행은 빈 줄 하나 높이(표 안쪽 여백 없음 + 원래 셀 첫 줄 높이 1000)다(d1, `emptyCellHeight`).
+    expect(xml).toContain(`<hp:sz width="6000" height="${1000 + 1500 + 1000}"/>`)
     // 원래 두 행은 한 글자도 바뀌지 않았다.
     const rows = before.match(/<hp:tr>.*?<\/hp:tr>/g)!
     expect(rows).toHaveLength(2)
     for (const row of rows) expect(xml).toContain(row)
-    // 새 행: 선택 행 셀 tag·주소(rowAddr 2)·크기·여백, 셀마다 빈 문단 하나(첫 run tag + 빈 hp:t).
+    // 새 행: 선택 행 셀 tag·주소(rowAddr 2)·너비·여백, 높이는 빈 줄 하나, 셀마다 빈 문단 하나(첫 run tag + 빈 hp:t).
     const added = xml.match(/<hp:tr>.*?<\/hp:tr>/g)![2]
     expect(added).toBe(
       '<hp:tr>' +
       '<hp:tc borderFillIDRef="3" header="0"><hp:subList vertAlign="CENTER"><hp:p id="907" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run></hp:p></hp:subList>' +
-      '<hp:cellAddr colAddr="0" rowAddr="2"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1500"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>' +
+      '<hp:cellAddr colAddr="0" rowAddr="2"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1000"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>' +
       '<hp:tc borderFillIDRef="4" header="0"><hp:subList vertAlign="CENTER"><hp:p id="908" paraPrIDRef="0"><hp:run charPrIDRef="3"><hp:t/></hp:run></hp:p></hp:subList>' +
-      '<hp:cellAddr colAddr="1" rowAddr="2"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1500"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>' +
+      '<hp:cellAddr colAddr="1" rowAddr="2"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="3000" height="1000"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/></hp:tc>' +
       '</hp:tr>'
     )
     expect(count(xml, /<hp:pic /g)).toBe(1)
@@ -272,7 +273,8 @@ describe('선언 표 크기가 행·열보다 작은 표', () => {
     const source = await openSource(directory, tableParagraph(920, small))
     const plan = planInsertTableRowAfter(source, caretAt(source, '둘'))
     const after = applyAndUndo(source, plan.command)
-    expect(tableXml(after, 'small-table')).toContain('<hp:sz width="6000" height="2200"/>')
+    // 선언 높이 700 + 새 행(빈 줄 하나 1000, d1).
+    expect(tableXml(after, 'small-table')).toContain('<hp:sz width="6000" height="1700"/>')
     expect(() => planDeleteTableRow(source, caretAt(source, '둘'))).toThrow('표 전체 높이가 선택 행 높이보다 작습니다.')
   })
 })

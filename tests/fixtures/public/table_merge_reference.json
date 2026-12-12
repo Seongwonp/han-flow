@@ -1,0 +1,1207 @@
+{
+  "schemaVersion": 1,
+  "source": "한/글(HWPFrame.HwpObject) npm run corpus:table-reference --hancom, 합성 표(create_table_merge_fixtures.ts)",
+  "cellFormat": [
+    "row",
+    "col",
+    "rowSpan",
+    "colSpan",
+    "text"
+  ],
+  "jobs": [
+    {
+      "id": "M33-R0C0-InsertUpperRow",
+      "shape": "M33",
+      "action": "TableInsertUpperRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 1, "R0C0"],
+          [1, 1, 2, 1, "R0C1"],
+          [1, 2, 1, 1, "R0C2"],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C0-InsertLowerRow",
+      "shape": "M33",
+      "action": "TableInsertLowerRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 3, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C0-DeleteRow",
+      "shape": "M33",
+      "action": "TableDeleteRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 2,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R1C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, "R1C2"],
+          [1, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C0-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 1, "R1C0"],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C0-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C0-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 2,
+        "cells": [
+          [0, 0, 2, 1, "R0C1"],
+          [0, 1, 1, 1, "R0C2"],
+          [1, 1, 1, 1, "R1C2"],
+          [2, 0, 1, 2, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-InsertUpperRow",
+      "shape": "M33",
+      "action": "TableInsertUpperRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 1, "R0C0"],
+          [1, 1, 2, 1, "R0C1"],
+          [1, 2, 1, 1, "R0C2"],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-InsertLowerRow",
+      "shape": "M33",
+      "action": "TableInsertLowerRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, ""],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-DeleteRow",
+      "shape": "M33",
+      "action": "TableDeleteRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 1,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, ""],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 2, 1, ""],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C1-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, "R1C2"],
+          [2, 0, 1, 2, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-InsertUpperRow",
+      "shape": "M33",
+      "action": "TableInsertUpperRow",
+      "label": "R0C2",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 1, "R0C0"],
+          [1, 1, 2, 1, "R0C1"],
+          [1, 2, 1, 1, "R0C2"],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-InsertLowerRow",
+      "shape": "M33",
+      "action": "TableInsertLowerRow",
+      "label": "R0C2",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 3, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-DeleteRow",
+      "shape": "M33",
+      "action": "TableDeleteRow",
+      "label": "R0C2",
+      "after": {
+        "rows": 2,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R1C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, "R1C2"],
+          [1, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C2",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, ""],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R0C2",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [0, 3, 1, 1, ""],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [1, 3, 1, 1, ""],
+          [2, 0, 1, 3, "R2C0"],
+          [2, 3, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M33-R0C2-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R0C2",
+      "after": {
+        "rows": 3,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 2, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-InsertUpperRow",
+      "shape": "M33",
+      "action": "TableInsertUpperRow",
+      "label": "R1C0",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 3, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-InsertLowerRow",
+      "shape": "M33",
+      "action": "TableInsertLowerRow",
+      "label": "R1C0",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, ""],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-DeleteRow",
+      "shape": "M33",
+      "action": "TableDeleteRow",
+      "label": "R1C0",
+      "after": {
+        "rows": 2,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 1, "R1C0"],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C0-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 3,
+        "cols": 2,
+        "cells": [
+          [0, 0, 2, 1, "R0C1"],
+          [0, 1, 1, 1, "R0C2"],
+          [1, 1, 1, 1, "R1C2"],
+          [2, 0, 1, 2, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-InsertUpperRow",
+      "shape": "M33",
+      "action": "TableInsertUpperRow",
+      "label": "R1C2",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 3, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R1C0"],
+          [2, 2, 1, 1, "R1C2"],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-InsertLowerRow",
+      "shape": "M33",
+      "action": "TableInsertLowerRow",
+      "label": "R1C2",
+      "after": {
+        "rows": 4,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, ""],
+          [3, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-DeleteRow",
+      "shape": "M33",
+      "action": "TableDeleteRow",
+      "label": "R1C2",
+      "after": {
+        "rows": 2,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [1, 0, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R1C2",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, ""],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 4, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R1C2",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [0, 3, 1, 1, ""],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [1, 3, 1, 1, ""],
+          [2, 0, 1, 3, "R2C0"],
+          [2, 3, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M33-R1C2-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R1C2",
+      "after": {
+        "rows": 3,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 2, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R2C0-InsertLeftColumn",
+      "shape": "M33",
+      "action": "TableInsertLeftColumn",
+      "label": "R2C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 2, 1, "R0C1"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 1, "R1C0"],
+          [1, 3, 1, 1, "R1C2"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 3, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M33-R2C0-InsertRightColumn",
+      "shape": "M33",
+      "action": "TableInsertRightColumn",
+      "label": "R2C0",
+      "after": {
+        "rows": 3,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 2, 1, "R0C1"],
+          [0, 2, 1, 1, "R0C2"],
+          [0, 3, 1, 1, ""],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C2"],
+          [1, 3, 1, 1, ""],
+          [2, 0, 1, 3, "R2C0"],
+          [2, 3, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M33-R2C0-DeleteColumn",
+      "shape": "M33",
+      "action": "TableDeleteColumn",
+      "label": "R2C0",
+      "refused": true
+    },
+    {
+      "id": "M32-R0C0-InsertLeftColumn",
+      "shape": "M32",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 2, "R1C0"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, "R2C0"],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R0C0-InsertRightColumn",
+      "shape": "M32",
+      "action": "TableInsertRightColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 3, "R1C0"],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R0C0-DeleteColumn",
+      "shape": "M32",
+      "action": "TableDeleteColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 3,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R0C1"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R0C1-InsertLeftColumn",
+      "shape": "M32",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 3, "R1C0"],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R0C1-InsertRightColumn",
+      "shape": "M32",
+      "action": "TableInsertRightColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 2, "R1C0"],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, "R2C1"],
+          [2, 2, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M32-R0C1-DeleteColumn",
+      "shape": "M32",
+      "action": "TableDeleteColumn",
+      "label": "R0C1",
+      "after": {
+        "rows": 3,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 1, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R1C0-InsertLeftColumn",
+      "shape": "M32",
+      "action": "TableInsertLeftColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 2, "R1C0"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, "R2C0"],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R1C0-InsertRightColumn",
+      "shape": "M32",
+      "action": "TableInsertRightColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 2, "R1C0"],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, "R2C1"],
+          [2, 2, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M32-R1C0-DeleteColumn",
+      "shape": "M32",
+      "action": "TableDeleteColumn",
+      "label": "R1C0",
+      "refused": true
+    },
+    {
+      "id": "M32-R2C0-InsertLeftColumn",
+      "shape": "M32",
+      "action": "TableInsertLeftColumn",
+      "label": "R2C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, "R0C0"],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 2, "R1C0"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, "R2C0"],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R2C0-InsertRightColumn",
+      "shape": "M32",
+      "action": "TableInsertRightColumn",
+      "label": "R2C0",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 3, "R1C0"],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R2C0-DeleteColumn",
+      "shape": "M32",
+      "action": "TableDeleteColumn",
+      "label": "R2C0",
+      "after": {
+        "rows": 3,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R0C1"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R2C1-InsertLeftColumn",
+      "shape": "M32",
+      "action": "TableInsertLeftColumn",
+      "label": "R2C1",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, ""],
+          [0, 2, 1, 1, "R0C1"],
+          [1, 0, 1, 3, "R1C0"],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, ""],
+          [2, 2, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "M32-R2C1-InsertRightColumn",
+      "shape": "M32",
+      "action": "TableInsertRightColumn",
+      "label": "R2C1",
+      "after": {
+        "rows": 3,
+        "cols": 3,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [0, 2, 1, 1, ""],
+          [1, 0, 1, 2, "R1C0"],
+          [1, 2, 1, 1, ""],
+          [2, 0, 1, 1, "R2C0"],
+          [2, 1, 1, 1, "R2C1"],
+          [2, 2, 1, 1, ""]
+        ]
+      }
+    },
+    {
+      "id": "M32-R2C1-DeleteColumn",
+      "shape": "M32",
+      "action": "TableDeleteColumn",
+      "label": "R2C1",
+      "after": {
+        "rows": 3,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [1, 0, 1, 1, "R1C0"],
+          [2, 0, 1, 1, "R2C0"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C0-InsertUpperRow",
+      "shape": "V2",
+      "action": "TableInsertUpperRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, ""],
+          [1, 0, 2, 1, "R0C0"],
+          [1, 1, 1, 1, "R0C1"],
+          [2, 1, 1, 1, "R1C1"],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C0-InsertLowerRow",
+      "shape": "V2",
+      "action": "TableInsertLowerRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 2, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [1, 1, 1, 1, "R1C1"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, ""],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C0-DeleteRow",
+      "shape": "V2",
+      "action": "TableDeleteRow",
+      "label": "R0C0",
+      "after": {
+        "rows": 1,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R2C0"],
+          [0, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C1-InsertUpperRow",
+      "shape": "V2",
+      "action": "TableInsertUpperRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 1, ""],
+          [1, 0, 2, 1, "R0C0"],
+          [1, 1, 1, 1, "R0C1"],
+          [2, 1, 1, 1, "R1C1"],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C1-InsertLowerRow",
+      "shape": "V2",
+      "action": "TableInsertLowerRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 3, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [1, 1, 1, 1, ""],
+          [2, 1, 1, 1, "R1C1"],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R0C1-DeleteRow",
+      "shape": "V2",
+      "action": "TableDeleteRow",
+      "label": "R0C1",
+      "after": {
+        "rows": 2,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R1C1"],
+          [1, 0, 1, 1, "R2C0"],
+          [1, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R1C1-InsertUpperRow",
+      "shape": "V2",
+      "action": "TableInsertUpperRow",
+      "label": "R1C1",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 3, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [1, 1, 1, 1, ""],
+          [2, 1, 1, 1, "R1C1"],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R1C1-InsertLowerRow",
+      "shape": "V2",
+      "action": "TableInsertLowerRow",
+      "label": "R1C1",
+      "after": {
+        "rows": 4,
+        "cols": 2,
+        "cells": [
+          [0, 0, 2, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [1, 1, 1, 1, "R1C1"],
+          [2, 0, 1, 1, ""],
+          [2, 1, 1, 1, ""],
+          [3, 0, 1, 1, "R2C0"],
+          [3, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "V2-R1C1-DeleteRow",
+      "shape": "V2",
+      "action": "TableDeleteRow",
+      "label": "R1C1",
+      "after": {
+        "rows": 2,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C1"],
+          [1, 0, 1, 1, "R2C0"],
+          [1, 1, 1, 1, "R2C1"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R0C0-InsertLeftColumn",
+      "shape": "H2",
+      "action": "TableInsertLeftColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 2, "R0C0"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C1"],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R0C0-InsertRightColumn",
+      "shape": "H2",
+      "action": "TableInsertRightColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 2, "R0C0"],
+          [0, 2, 1, 1, ""],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, "R1C1"],
+          [1, 2, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R0C0-DeleteColumn",
+      "shape": "H2",
+      "action": "TableDeleteColumn",
+      "label": "R0C0",
+      "after": {
+        "rows": 2,
+        "cols": 1,
+        "cells": [
+          [0, 0, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C0-InsertLeftColumn",
+      "shape": "H2",
+      "action": "TableInsertLeftColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 1, ""],
+          [0, 1, 1, 2, "R0C0"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, ""],
+          [1, 1, 1, 1, "R1C0"],
+          [1, 2, 1, 1, "R1C1"],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C0-InsertRightColumn",
+      "shape": "H2",
+      "action": "TableInsertRightColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 3, "R0C0"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, ""],
+          [1, 2, 1, 1, "R1C1"],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C0-DeleteColumn",
+      "shape": "H2",
+      "action": "TableDeleteColumn",
+      "label": "R1C0",
+      "after": {
+        "rows": 2,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C1"],
+          [1, 1, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C1-InsertLeftColumn",
+      "shape": "H2",
+      "action": "TableInsertLeftColumn",
+      "label": "R1C1",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 3, "R0C0"],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, ""],
+          [1, 2, 1, 1, "R1C1"],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C1-InsertRightColumn",
+      "shape": "H2",
+      "action": "TableInsertRightColumn",
+      "label": "R1C1",
+      "after": {
+        "rows": 2,
+        "cols": 4,
+        "cells": [
+          [0, 0, 1, 2, "R0C0"],
+          [0, 2, 1, 1, ""],
+          [0, 3, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, "R1C1"],
+          [1, 2, 1, 1, ""],
+          [1, 3, 1, 1, "R1C2"]
+        ]
+      }
+    },
+    {
+      "id": "H2-R1C1-DeleteColumn",
+      "shape": "H2",
+      "action": "TableDeleteColumn",
+      "label": "R1C1",
+      "after": {
+        "rows": 2,
+        "cols": 2,
+        "cells": [
+          [0, 0, 1, 1, "R0C0"],
+          [0, 1, 1, 1, "R0C2"],
+          [1, 0, 1, 1, "R1C0"],
+          [1, 1, 1, 1, "R1C2"]
+        ]
+      }
+    }
+  ]
+}

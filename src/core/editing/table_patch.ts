@@ -16,7 +16,6 @@ import {
   applySourceEdits,
   findDescendantSourceElements,
   findFirstSourceElement,
-  findSourceElements,
   getSourceAttribute,
   nearestSourceAncestor,
   parseSourceFragment,
@@ -252,13 +251,20 @@ interface MergedSlot {
  * 더하거나 지워도 다른 병합 셀의 span은 그대로이고 뒤 셀 주소만 옮기면 된다. 셀 영역 목록(`hp:cellzoneList`)이 있는 표는 받지
  * 않는다. capability(`editing_capability.ts` `tableStructureBlockers`)가 같은 조건(과 열 너비가 같은지)을 decode 결과에서 본다.
  */
-function assertMergedTable(
+/**
+ * 병합이 선택 셀의 행·열에 걸쳐 {@link assertMergedTable}이 거부했다. 행·열 planner는 이 오류면 일반 병합 경로({@link planMergedLine},
+ * 한/글 결과에 맞춘 span 늘이기·줄이기)로 넘긴다. 다른 거부(표 칸 불일치·셀 영역 목록 등)는 그대로 던진다.
+ */
+class MergedCrossingError extends HwpxEditConflictError {}
+
+/** 병합 표의 셀 영역 검사(셀이 표 칸을 빈틈·겹침 없이 한 번씩 덮는지 등, {@link assertMergedTable} 설명). 셀 영역 목록을 돌려준다. */
+function mergedSlots(
   context: TableContext,
   rows: readonly SourceElement[],
   rowCount: number,
   columnCount: number
-): SimpleTable {
-  const { tree, row: selectedRow, cell: selectedCell, table } = context
+): MergedSlot[] {
+  const { tree, cell: selectedCell, table } = context
   if (firstChild(table, 'hp:cellzoneList')) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
   const slots: MergedSlot[] = []
   const covered = new Uint8Array(rowCount * columnCount)
@@ -305,6 +311,17 @@ function assertMergedTable(
     }
   })
   if (covered.some((count) => count !== 1)) throw new HwpxEditConflictError('병합 표의 셀이 표 칸을 빈틈·겹침 없이 덮지 않습니다.')
+  return slots
+}
+
+function assertMergedTable(
+  context: TableContext,
+  rows: readonly SourceElement[],
+  rowCount: number,
+  columnCount: number
+): SimpleTable {
+  const { row: selectedRow, cell: selectedCell } = context
+  const slots = mergedSlots(context, rows, rowCount, columnCount)
   const selected = slots.find((slot) => slot.cell === selectedCell)
   const selectedRowIndex = rows.indexOf(selectedRow)
   if (!selected || selectedRowIndex < 0) throw new HwpxEditConflictError('선택한 표 행을 찾을 수 없습니다.')
@@ -315,7 +332,7 @@ function assertMergedTable(
     .filter((slot) => slot.column <= selected.column && selected.column < slot.column + slot.columnSpan)
     .every((slot) => slot.column === selected.column && slot.columnSpan === 1)
   if (selected.rowSpan !== 1 || selected.columnSpan !== 1 || !rowClean || !columnClean) {
-    throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+    throw new MergedCrossingError(MERGED_TABLE_MESSAGE)
   }
   return {
     rows: [...rows],
@@ -585,26 +602,16 @@ function isTextOnlyParagraph(paragraph: SourceElement): boolean {
 /** 빈 줄 높이를 원래 셀에서 찾지 못했을 때 쓰는 줄 높이(10pt 글자, HWPUNIT). 한/글·Han-Flow 모두 내용이 길면 셀을 늘린다. */
 const FALLBACK_LINE_HEIGHT = 1000
 
-/** 구역 첫 쪽 모양(`hp:pagePr`)의 본문 높이(용지 높이 - 위·아래·머리말·꼬리말 여백). 모르면 undefined. */
-function pageBodyHeight(tree: SourceTree): number | undefined {
-  const page = findSourceElements(tree, 'hp:pagePr')[0]
-  const margin = page && firstChild(page, 'hp:margin')
-  if (!page || !margin) return undefined
-  const height = numberAttr(tree, page, 'height') - ['top', 'bottom', 'header', 'footer']
-    .reduce((sum, name) => sum + (numberAttr(tree, margin, name) || 0), 0)
-  return Number.isFinite(height) && height > 0 ? height : undefined
-}
-
 /**
- * 내용을 빈 문단 하나로 줄인({@link reduceCellContent}) 셀의 새 높이(HWPUNIT). 원래 셀 높이가 쪽 본문보다 높을 때(쪽마다 나뉘어
- * 여러 쪽에 걸친 셀)만 셀 안쪽 위·아래 여백 + 빈 줄 높이로 줄이고, 아니면 원래 높이를 그대로 쓴다(전과 같다). 원래 높이를 그대로
- * 두면 빈 행이 그 높이를 최소 높이로 지켜 한/글에서 여러 쪽이 생긴다(R009 T2). 빈 줄 높이는 원래 셀에서 글자만 든 문단의 첫 줄
- * 높이(`hp:lineseg vertsize`, 남긴 run과 글자 모양이 같은 문단 우선)이고, 없으면 {@link FALLBACK_LINE_HEIGHT}다.
+ * 새 빈 행 셀의 높이(HWPUNIT): `height`(기준 셀이 그 행에서 차지하는 높이)와 셀 안쪽 위·아래 여백 + 빈 줄 높이 가운데 작은 값.
+ * 새 셀은 비었으므로(단순 셀은 `hp:t`를 비우고, 복합 셀은 빈 문단 하나로 줄인다) 원래 높이를 그대로 두면 빈 행이 그 높이를 최소
+ * 높이로 지켜 표가 길어진다. 쪽보다 높은 셀(R009 T2)만이 아니라 글이 많아 키가 큰 행을 기준으로 넣어도 새 행은 빈 줄 하나 높이다
+ * (d1: 양식 표 행 추가로 표가 다음 쪽으로 넘어감). 한/글 기준 결과(합성 표, 행 높이 = 최소 높이)에서도 새 행 셀은 기준 셀 높이 그대로다.
+ * 빈 줄 높이는 원래 셀에서 글자만 든 문단의 첫 줄 높이(`hp:lineseg vertsize`, 남긴 run과 글자 모양이 같은 문단 우선)이고, 없으면
+ * {@link FALLBACK_LINE_HEIGHT}다.
  */
-function reducedCellHeight(tree: SourceTree, table: SourceElement, source: SourceElement): number {
-  const sourceHeight = numberAttr(tree, firstChild(source, 'hp:cellSz'), 'height')
-  const body = pageBodyHeight(tree)
-  if (!Number.isFinite(sourceHeight) || body === undefined || sourceHeight <= body) return sourceHeight
+function emptyCellHeight(tree: SourceTree, table: SourceElement, source: SourceElement, height: number): number {
+  if (!Number.isFinite(height)) return height
   const margin = attr(tree, source, 'hasMargin') === '1'
     ? firstChild(source, 'hp:cellMargin')
     : firstChild(table, 'hp:inMargin')
@@ -625,13 +632,13 @@ function reducedCellHeight(tree: SourceTree, table: SourceElement, source: Sourc
     const run = firstChild(paragraph, 'hp:run')
     return run !== undefined && attr(tree, run, 'charPrIDRef') === keptCharStyle
   })
-  const line = [...sameStyle, ...textOnly].map(lineHeight).find((height) => height !== undefined) ?? FALLBACK_LINE_HEIGHT
-  return Math.min(sourceHeight, vertical + line)
+  const line = [...sameStyle, ...textOnly].map(lineHeight).find((value) => value !== undefined) ?? FALLBACK_LINE_HEIGHT
+  return Math.min(height, vertical + line)
 }
 
 /**
- * 선택 행을 복제한 빈 행: 셀마다 빈 셀 복제, 셀 주소 `rowAddr`, 새 문단 ID. 내용을 줄인 셀은 높이도 빈 문단 높이로 줄인다
- * ({@link reducedCellHeight}). `height`는 새 행 높이(셀 높이 최댓값)다.
+ * 선택 행을 복제한 빈 행: 셀마다 빈 셀 복제, 셀 주소 `rowAddr`, 새 문단 ID. 셀 높이는 빈 줄 하나 높이로 줄인다
+ * ({@link emptyCellHeight}). `height`는 새 행 높이(셀 높이 최댓값)다.
  */
 function cloneEmptyRow(context: TableContext, newRowIndex: number): { row: SourceElement; height: number } {
   const sourceCells = children(context.row, 'hp:tc')
@@ -639,10 +646,11 @@ function cloneEmptyRow(context: TableContext, newRowIndex: number): { row: Sourc
   children(row, 'hp:tc').forEach((cell, index) => {
     const source = sourceCells[index]
     const clone = cloneEmptyCellContent(context.tree, source)
-    if (!isSimpleCell(source)) {
-      const size = firstChild(clone, 'hp:cellSz')
-      if (size) setSourceAttribute(DETACHED, size, 'height', String(reducedCellHeight(context.tree, context.table, source)))
-    }
+    // 새 셀은 비었으므로 빈 줄 하나 높이로 줄인다({@link emptyCellHeight}, d1). 원래 높이가 그보다 작으면 그대로다.
+    const sourceHeight = numberAttr(context.tree, firstChild(source, 'hp:cellSz'), 'height')
+    const height = emptyCellHeight(context.tree, context.table, source, sourceHeight)
+    const size = firstChild(clone, 'hp:cellSz')
+    if (size && height !== sourceHeight) setSourceAttribute(DETACHED, size, 'height', String(height))
     replaceSourceNode(DETACHED, cell, [clone])
   })
   let height = 0
@@ -938,7 +946,8 @@ export function planInsertTableColumnAfter(
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const simple = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  const simple = rectangularOrCrossing(context)
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-after')
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   const selectedCells = uniformColumnCells(context, simple, '행마다 너비가 다른 열은 아직 추가할 수 없습니다.')
   const paragraphId = nextParagraphId(context.tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
@@ -984,7 +993,8 @@ export function planDeleteTableColumn(
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 삭제는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const simple = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  const simple = rectangularOrCrossing(context)
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-column')
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   if (columnCount <= 1) {
     throw new HwpxEditConflictError('표에는 하나 이상의 열이 남아 있어야 합니다.')
@@ -1057,7 +1067,9 @@ export function planInsertTableRowAfter(sourcePackage: HwpxSourcePackage, select
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  const { rows, selectedRowIndex } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  const simple = rectangularOrCrossing(context)
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-after')
+  const { rows, selectedRowIndex } = simple
   const { row: clone, height: newRowHeight } = cloneEmptyRow(context, selectedRowIndex + 1)
 
   const draft = draftTable(context)
@@ -1075,7 +1087,9 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 삭제는 하나의 표 행에서만 실행할 수 있습니다.', false)
-  const { rows, selectedRowIndex, selectedRowHeight } = assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  const simple = rectangularOrCrossing(context)
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-row')
+  const { rows, selectedRowIndex, selectedRowHeight } = simple
   const { tree, row } = context
   const bodyRows = rows.filter((candidate) => children(candidate, 'hp:tc').every(
     (cell) => attr(tree, cell, 'header') !== '1'
@@ -1110,6 +1124,383 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
     command: fragmentCommand(sectionPath, normalized.start.textNodeId, draft, targetTextNodeId),
     selectionAfter: caret(sectionPath, targetTextNodeId)
   }
+}
+
+// ---------------------------------------------------------------------------
+// 병합이 선택 행·열에 걸친 표의 행·열 추가·삭제(2단계 C4)
+//
+// 한/글 기준 결과(`npm run corpus:table-reference`, 합성 표 4종 × 66작업, `tests/fixtures/public/table_merge_reference.json`)에서
+// 읽은 규칙이다. 선택 셀(병합 셀이면 그 영역 전체)을 기준으로:
+// - 행 넣기: 위는 선택 셀 윗선, 아래는 아랫선에 새 행을 넣는다. 그 선을 가로지르는 셀은 rowSpan을 1 늘이고, 기준 행(위 넣기는 선택
+//   셀 첫 행, 아래 넣기는 끝 행)을 덮는 나머지 셀마다 그 셀의 colSpan으로 빈 셀을 하나씩 만든다. 열 넣기는 행·열을 바꿔 같다(새 셀은
+//   기준 열 셀의 rowSpan을 따른다).
+// - 행 지우기: 선택 셀이 덮는 행을 모두 지운다. 그 안에만 있는 셀은 지우고, 걸친 셀은 rowSpan을 줄이며 시작 행이 지워졌으면 지운 행
+//   다음 행(새 번호로 첫 지운 행)으로 옮긴다(내용은 그대로). 그 뒤 어느 셀도 시작하지 않는 열 경계는 없앤다(한/글이 열 수를 줄인다).
+//   열 지우기도 같지만 선택 셀이 모든 열을 덮으면 한/글처럼 거부하고, 셀이 하나도 남지 않는 행이 생기면(행 경계를 없애는 경우는 한/글
+//   결과가 없다) 거부한다.
+// 새 셀은 기준 셀을 빈 셀로 복제한 것이다(셀 테두리·여백 등 원문 그대로, 크기만 새 행 높이·열 너비). 머리글 셀이 있는 표는 한/글
+// 기준 결과가 없어 받지 않는다.
+
+/** {@link assertRectangularTable}. 병합이 선택 행·열에 걸쳐 거부하면 undefined(일반 병합 경로로 넘긴다). */
+function rectangularOrCrossing(context: TableContext): SimpleTable | undefined {
+  try {
+    return assertRectangularTable(context, ROW_COLUMN_TABLE_OPTIONS)
+  } catch (error) {
+    if (error instanceof MergedCrossingError) return undefined
+    throw error
+  }
+}
+
+type MergedLineAction =
+  | 'insert-row-before' | 'insert-row-after' | 'delete-row'
+  | 'insert-column-before' | 'insert-column-after' | 'delete-column'
+
+/** 바꾼 뒤 셀 하나: 원래 셀(`slot`)이거나 기준 셀(`template`)을 복제한 새 셀. */
+interface LineCell {
+  slot?: MergedSlot
+  template?: MergedSlot
+  row: number
+  column: number
+  rowSpan: number
+  columnSpan: number
+  width: number
+  height: number
+}
+
+interface LineLayout {
+  cells: LineCell[]
+  rowCount: number
+  columnCount: number
+  width: number
+  height: number
+  /** 새 행마다 원래 행 번호. 새로 넣은 행은 -1(`templateRow` 행의 `hp:tr` 여는 tag를 복제한다). */
+  rowOrigin: number[]
+  templateRow: number
+}
+
+interface MergedGrid {
+  rows: SourceElement[]
+  rowCount: number
+  columnCount: number
+  width: number
+  height: number
+  size: SourceElement
+  slots: MergedSlot[]
+}
+
+const UNEVEN_INSERT_COLUMN_MESSAGE = '행마다 너비가 다른 열은 아직 추가할 수 없습니다.'
+const UNEVEN_DELETE_COLUMN_MESSAGE = '행마다 너비가 다른 열은 아직 삭제할 수 없습니다.'
+
+function mergedGrid(context: TableContext): MergedGrid {
+  const { tree, table } = context
+  const rowCount = Number(attr(tree, table, 'rowCnt'))
+  const columnCount = Number(attr(tree, table, 'colCnt'))
+  const rows = children(table, 'hp:tr')
+  const size = firstChild(table, 'hp:sz')
+  const width = numberAttr(tree, size, 'width')
+  const height = numberAttr(tree, size, 'height')
+  if (!Number.isSafeInteger(rowCount) || rowCount !== rows.length || !Number.isSafeInteger(columnCount) || columnCount < 1) {
+    throw new HwpxEditConflictError('표 행·열 개수와 실제 구조가 일치하지 않습니다.')
+  }
+  if (!size || !Number.isFinite(height) || height < 0) throw new HwpxEditConflictError('표 전체 높이가 올바르지 않습니다.')
+  if (!Number.isFinite(width) || width < 0) throw new HwpxEditConflictError('표 전체 너비가 올바르지 않습니다.')
+  return { rows, rowCount, columnCount, width, height, size, slots: mergedSlots(context, rows, rowCount, columnCount) }
+}
+
+/**
+ * 열마다 그 열을 덮는 colSpan 1 셀의 너비. 그런 셀이 없으면 undefined, 셀마다 다르면 NaN이다. capability(`editing_capability.ts`
+ * `mergedColumnWidth`)가 같은 값을 decode 결과에서 구한다.
+ */
+function mergedColumnWidths(slots: readonly MergedSlot[], columnCount: number): (number | undefined)[] {
+  return Array.from({ length: columnCount }, (_, column) => {
+    const widths = new Set(slots.filter((slot) => slot.columnSpan === 1 && slot.column === column).map((slot) => slot.width))
+    if (!widths.size) return undefined
+    return widths.size === 1 ? [...widths][0] : Number.NaN
+  })
+}
+
+/** 행 높이: 그 행의 rowSpan 1 셀 높이 최댓값. 없으면 그 행을 덮는 셀 높이 ÷ rowSpan의 최솟값(정수). */
+function mergedRowShare(slots: readonly MergedSlot[], row: number): number {
+  const own = slots.filter((slot) => slot.rowSpan === 1 && slot.row === row).map((slot) => slot.height)
+  if (own.length) return Math.max(...own)
+  const shares = slots.filter((slot) => slot.row <= row && row < slot.row + slot.rowSpan).map((slot) => slot.height / slot.rowSpan)
+  return Math.round(Math.min(...shares))
+}
+
+/** 어느 셀도 시작하지 않는 열 경계를 없앤다(그 경계를 덮던 셀은 colSpan을 줄인다). 새 열 수를 돌려준다. */
+function collapseColumns(cells: LineCell[], columnCount: number): number {
+  let count = columnCount
+  for (let column = columnCount - 1; column >= 1; column -= 1) {
+    if (cells.some((cell) => cell.column === column)) continue
+    for (const cell of cells) {
+      if (cell.column > column) cell.column -= 1
+      else if (cell.column + cell.columnSpan > column) cell.columnSpan -= 1
+    }
+    count -= 1
+  }
+  return count
+}
+
+function mergedLineLayout(
+  grid: MergedGrid,
+  selected: MergedSlot,
+  action: MergedLineAction,
+  emptyHeight: (slot: MergedSlot, height: number) => number
+): LineLayout {
+  const { slots, rowCount, columnCount } = grid
+  const keep = (slot: MergedSlot): LineCell => ({
+    slot, row: slot.row, column: slot.column, rowSpan: slot.rowSpan, columnSpan: slot.columnSpan, width: slot.width, height: slot.height
+  })
+  const identity = Array.from({ length: rowCount }, (_, index) => index)
+  if (action === 'insert-row-before' || action === 'insert-row-after') {
+    const line = action === 'insert-row-before' ? selected.row : selected.row + selected.rowSpan
+    const templateRow = action === 'insert-row-before' ? line : line - 1
+    const crossing = (slot: MergedSlot) => slot.row < line && line < slot.row + slot.rowSpan
+    const templates = slots.filter((slot) => slot.row <= templateRow && templateRow < slot.row + slot.rowSpan && !crossing(slot))
+    if (!templates.length) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+    // 새 셀 높이: 기준 셀이 기준 행에서 차지하는 높이를 빈 줄 하나 높이로 줄인 값(d1). 새 행 높이는 그 최댓값이다.
+    const share = mergedRowShare(slots, templateRow)
+    const heights = templates.map((slot) => emptyHeight(slot, slot.rowSpan === 1 ? slot.height : share))
+    const height = Math.max(...heights)
+    const cells = slots.map((slot): LineCell => ({
+      ...keep(slot),
+      row: slot.row >= line ? slot.row + 1 : slot.row,
+      rowSpan: slot.rowSpan + (crossing(slot) ? 1 : 0),
+      height: slot.height + (crossing(slot) ? height : 0)
+    }))
+    templates.forEach((slot, index) => {
+      cells.push({ template: slot, row: line, column: slot.column, rowSpan: 1, columnSpan: slot.columnSpan, width: slot.width, height: heights[index] })
+    })
+    return {
+      cells, rowCount: rowCount + 1, columnCount, width: grid.width, height: grid.height + height,
+      rowOrigin: [...identity.slice(0, line), -1, ...identity.slice(line)], templateRow
+    }
+  }
+  if (action === 'insert-column-before' || action === 'insert-column-after') {
+    const line = action === 'insert-column-before' ? selected.column : selected.column + selected.columnSpan
+    const templateColumn = action === 'insert-column-before' ? line : line - 1
+    const crossing = (slot: MergedSlot) => slot.column < line && line < slot.column + slot.columnSpan
+    const width = mergedColumnWidths(slots, columnCount)[templateColumn]
+    if (width === undefined || !Number.isFinite(width)) throw new HwpxEditConflictError(UNEVEN_INSERT_COLUMN_MESSAGE)
+    const templates = slots.filter((slot) => slot.column <= templateColumn && templateColumn < slot.column + slot.columnSpan && !crossing(slot))
+    if (!templates.length) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+    const cells = slots.map((slot): LineCell => ({
+      ...keep(slot),
+      column: slot.column >= line ? slot.column + 1 : slot.column,
+      columnSpan: slot.columnSpan + (crossing(slot) ? 1 : 0),
+      width: slot.width + (crossing(slot) ? width : 0)
+    }))
+    for (const slot of templates) {
+      cells.push({ template: slot, row: slot.row, column: line, rowSpan: slot.rowSpan, columnSpan: 1, width, height: slot.height })
+    }
+    return { cells, rowCount, columnCount: columnCount + 1, width: grid.width + width, height: grid.height, rowOrigin: identity, templateRow: -1 }
+  }
+  if (action === 'delete-row') {
+    const first = selected.row
+    const last = selected.row + selected.rowSpan - 1
+    const count = last - first + 1
+    if (count >= rowCount) throw new HwpxEditConflictError('표에는 하나 이상의 body 행이 남아 있어야 합니다.')
+    const share = identity.map((row) => mergedRowShare(slots, row))
+    const removed = (from: number, to: number) => share.slice(from, to + 1).reduce((sum, value) => sum + value, 0)
+    const cells: LineCell[] = []
+    for (const slot of slots) {
+      const end = slot.row + slot.rowSpan - 1
+      if (slot.row >= first && end <= last) continue
+      const from = Math.max(first, slot.row)
+      const to = Math.min(last, end)
+      const overlap = Math.max(0, to - from + 1)
+      cells.push({
+        ...keep(slot),
+        row: slot.row > last ? slot.row - count : Math.min(slot.row, first),
+        rowSpan: slot.rowSpan - overlap,
+        height: overlap ? Math.max(0, slot.height - removed(from, to)) : slot.height
+      })
+    }
+    const columns = collapseColumns(cells, columnCount)
+    return {
+      cells, rowCount: rowCount - count, columnCount: columns, width: grid.width, height: Math.max(0, grid.height - removed(first, last)),
+      rowOrigin: [...identity.slice(0, first), ...identity.slice(last + 1)], templateRow: -1
+    }
+  }
+  const first = selected.column
+  const last = selected.column + selected.columnSpan - 1
+  const count = last - first + 1
+  if (count >= columnCount) throw new HwpxEditConflictError('표에는 하나 이상의 열이 남아 있어야 합니다.')
+  const widths = mergedColumnWidths(slots, columnCount)
+  if (widths.slice(first, last + 1).some((width) => width === undefined || !Number.isFinite(width))) {
+    throw new HwpxEditConflictError(UNEVEN_DELETE_COLUMN_MESSAGE)
+  }
+  const removed = (from: number, to: number) => widths.slice(from, to + 1).reduce<number>((sum, value) => sum + value!, 0)
+  const removedWidth = removed(first, last)
+  if (grid.width <= removedWidth) throw new HwpxEditConflictError('표 전체 너비가 삭제 후 남는 열 너비보다 작습니다.')
+  const cells: LineCell[] = []
+  for (const slot of slots) {
+    const end = slot.column + slot.columnSpan - 1
+    if (slot.column >= first && end <= last) continue
+    const from = Math.max(first, slot.column)
+    const to = Math.min(last, end)
+    const overlap = Math.max(0, to - from + 1)
+    cells.push({
+      ...keep(slot),
+      column: slot.column > last ? slot.column - count : Math.min(slot.column, first),
+      columnSpan: slot.columnSpan - overlap,
+      width: overlap ? Math.max(0, slot.width - removed(from, to)) : slot.width
+    })
+  }
+  if (identity.some((row) => !cells.some((cell) => cell.row === row))) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+  return { cells, rowCount, columnCount: columnCount - count, width: grid.width - removedWidth, height: grid.height, rowOrigin: identity, templateRow: -1 }
+}
+
+/** 바꾼 뒤 셀이 표 칸을 빈틈·겹침 없이 한 번씩 덮는지(규칙 구현 확인). */
+function assertLayoutCovers(layout: LineLayout): void {
+  const covered = new Uint8Array(layout.rowCount * layout.columnCount)
+  for (const cell of layout.cells) {
+    if (cell.rowSpan < 1 || cell.columnSpan < 1 || cell.row + cell.rowSpan > layout.rowCount || cell.column + cell.columnSpan > layout.columnCount) {
+      throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+    }
+    for (let row = cell.row; row < cell.row + cell.rowSpan; row += 1) {
+      for (let column = cell.column; column < cell.column + cell.columnSpan; column += 1) covered[row * layout.columnCount + column] += 1
+    }
+  }
+  if (covered.some((count) => count !== 1)) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+}
+
+/** 셀 주소·span·크기를 쓴다. 원래 셀(`slot`)이면 바뀐 값만 쓴다. */
+function writeCellGeometry(tree: SourceTree, node: SourceElement, cell: LineCell, slot?: MergedSlot): void {
+  const address = firstChild(node, 'hp:cellAddr')
+  const span = firstChild(node, 'hp:cellSpan')
+  const size = firstChild(node, 'hp:cellSz')
+  if (!address || !span || !size) throw new HwpxEditConflictError('병합 표의 셀 주소·span이 표 칸과 맞지 않습니다.')
+  const write = (element: SourceElement, name: string, value: number, before: number | undefined) => {
+    if (value !== before) setSourceAttribute(tree, element, name, String(value))
+  }
+  write(address, 'colAddr', cell.column, slot?.column)
+  write(address, 'rowAddr', cell.row, slot?.row)
+  write(span, 'colSpan', cell.columnSpan, slot?.columnSpan)
+  write(span, 'rowSpan', cell.rowSpan, slot?.rowSpan)
+  write(size, 'width', cell.width, slot?.width)
+  write(size, 'height', cell.height, slot?.height)
+}
+
+function planMergedLine(
+  sourcePackage: HwpxSourcePackage,
+  selection: EditorSelection,
+  locatorTextNodeId: string,
+  context: TableContext,
+  action: MergedLineAction
+): { command: PatchTableFragmentCommand; selectionAfter: EditorSelection } {
+  const { tree } = context
+  const { sectionPath } = selection
+  const grid = mergedGrid(context)
+  const { rows, slots } = grid
+  const selected = slots.find((slot) => slot.cell === context.cell)
+  if (!selected) throw new HwpxEditConflictError('선택한 표 셀을 찾을 수 없습니다.')
+  if (slots.some((slot) => attr(tree, slot.cell, 'header') === '1')) {
+    throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+  }
+  const layout = mergedLineLayout(grid, selected, action, (slot, height) => emptyCellHeight(tree, context.table, slot.cell, height))
+  assertLayoutCovers(layout)
+
+  // 작업용 tree의 node는 고치기 전에 모두 찾아 둔다(`draft.map`은 원래 표의 자식 위치를 따라간다).
+  const draft = draftTable(context)
+  const root = draft.map(context.table)
+  const size = draft.map(grid.size)
+  const draftRows = rows.map((row) => draft.map(row))
+  const draftCells = new Map(slots.map((slot) => [slot, draft.map(slot.cell)] as const))
+  const draftCaret = draft.map(context.text)
+  const paragraphId = nextParagraphId(tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
+  const nodes = new Map<LineCell, SourceElement>()
+  for (const cell of layout.cells) {
+    if (cell.slot) {
+      const node = draftCells.get(cell.slot)!
+      writeCellGeometry(draft.tree, node, cell, cell.slot)
+      nodes.set(cell, node)
+    } else {
+      const node = cloneEmptyCellContent(tree, cell.template!.cell)
+      renumberParagraphs(findDescendantSourceElements(node, 'hp:p'), paragraphId)
+      writeCellGeometry(DETACHED, node, cell)
+      nodes.set(cell, node)
+    }
+  }
+  const setTable = (element: SourceElement, name: string, value: number, before: number) => {
+    if (value !== before) setSourceAttribute(draft.tree, element, name, String(value))
+  }
+  setTable(root, 'rowCnt', layout.rowCount, grid.rowCount)
+  setTable(root, 'colCnt', layout.columnCount, grid.columnCount)
+  setTable(size, 'width', layout.width, grid.width)
+  setTable(size, 'height', layout.height, grid.height)
+
+  const rowCells = Array.from({ length: layout.rowCount }, (_, row) => layout.cells
+    .filter((cell) => cell.row === row)
+    .sort((left, right) => left.column - right.column)
+    .map((cell) => nodes.get(cell)!))
+  const kept = new Set(layout.rowOrigin.filter((origin) => origin >= 0))
+  draftRows.forEach((row, index) => {
+    if (!kept.has(index)) removeNode(draft.tree, row)
+  })
+  const changed = layout.rowOrigin.flatMap((origin, row) => {
+    if (origin < 0) return []
+    const current = children(draftRows[origin], 'hp:tc')
+    const same = current.length === rowCells[row].length && current.every((node, index) => node === rowCells[row][index])
+    return same ? [] : [row]
+  })
+  // 다른 행으로 옮기는 셀이 있으므로 바뀌는 행을 모두 비운 뒤 채운다.
+  for (const row of changed) replaceElementChildren(draft.tree, draftRows[layout.rowOrigin[row]], [])
+  for (const row of changed) replaceElementChildren(draft.tree, draftRows[layout.rowOrigin[row]], rowCells[row])
+  const finalRows = layout.rowOrigin.map((origin, row) => {
+    if (origin >= 0) return draftRows[origin]
+    const inserted = cloneElement(tree, rows[layout.templateRow])
+    replaceElementChildren(DETACHED, inserted, rowCells[row])
+    return inserted
+  })
+  layout.rowOrigin.forEach((origin, row) => {
+    if (origin >= 0) return
+    if (row > 0) insertAfter(draft, finalRows[row - 1], finalRows[row])
+    else spliceSourceChildren(draft.tree, root, root.children.indexOf(finalRows[1]), 0, [finalRows[row]])
+  })
+
+  // 표 안 `hp:t` 순번 = 표 앞 `hp:t` 수 + 작업용 표 안 순서.
+  const base = ordinalOf(sourcePackage, sectionPath, findFirstSourceElement(context.table, 'hp:t')!)
+  const texts = findDescendantSourceElements(root, 'hp:t')
+  if (action.startsWith('insert')) {
+    const delta = texts.indexOf(draftCaret) - (ordinalOf(sourcePackage, sectionPath, context.text) - base)
+    const shift = (id: string): string => shiftTextNodeId(sectionPath, id, delta)
+    return {
+      command: fragmentCommand(sectionPath, locatorTextNodeId, draft, shift(locatorTextNodeId)),
+      selectionAfter: { ...selection, anchorTextNodeId: shift(selection.anchorTextNodeId), focusTextNodeId: shift(selection.focusTextNodeId) }
+    }
+  }
+  // 지운 뒤 caret: 지운 행 자리(없으면 위) 행·선택 열(지운 열 자리, 없으면 왼쪽)을 덮는 셀의 첫 글자.
+  const targetRow = Math.min(selected.row, layout.rowCount - 1)
+  const targetColumn = Math.min(selected.column, layout.columnCount - 1)
+  const covering = layout.cells.find((cell) =>
+    cell.row <= targetRow && targetRow < cell.row + cell.rowSpan && cell.column <= targetColumn && targetColumn < cell.column + cell.columnSpan)
+  const candidates = [covering && nodes.get(covering), ...rowCells[targetRow], ...layout.cells.map((cell) => nodes.get(cell))]
+  const targetText = candidates.map((node) => node && findFirstSourceElement(node, 'hp:t')).find((text) => text !== undefined)
+  if (!targetText || texts.indexOf(targetText) < 0) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
+  const targetTextNodeId = textNodeId(sectionPath, base + texts.indexOf(targetText))
+  return {
+    command: fragmentCommand(sectionPath, locatorTextNodeId, draft, targetTextNodeId),
+    selectionAfter: caret(sectionPath, targetTextNodeId)
+  }
+}
+
+/** 선택 셀 윗선에 행을 넣는다(한/글 `TableInsertUpperRow`). 병합 여부와 상관없이 일반 병합 경로를 쓴다. */
+export function planInsertTableRowBefore(sourcePackage: HwpxSourcePackage, selection: EditorSelection): InsertTableRowPlan {
+  const normalized = normalizeEditorSelection(sourcePackage, selection)
+  const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
+  const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
+  assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
+  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-before')
+}
+
+/** 선택 셀 왼쪽 선에 열을 넣는다(한/글 `TableInsertLeftColumn`). 병합 여부와 상관없이 일반 병합 경로를 쓴다. */
+export function planInsertTableColumnBefore(sourcePackage: HwpxSourcePackage, selection: EditorSelection): InsertTableColumnPlan {
+  const normalized = normalizeEditorSelection(sourcePackage, selection)
+  const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
+  const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
+  assertSameCell(context, endContext, '열 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
+  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-before')
 }
 
 // ---------------------------------------------------------------------------

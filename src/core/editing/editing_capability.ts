@@ -520,11 +520,32 @@ function mergedTableCellOpen(table: ViewerTable, cell: ViewerTableCell): boolean
       cells.push(candidate)
     }
   }
-  if (covered.some((count) => count !== 1) || cell.rowSpan !== 1 || cell.columnSpan !== 1) return false
+  if (covered.some((count) => count !== 1)) return false
   const rowCells = cells.filter((candidate) => candidate.row <= cell.row && cell.row < candidate.row + candidate.rowSpan)
   const columnCells = cells.filter((candidate) => candidate.column <= cell.column && cell.column < candidate.column + candidate.columnSpan)
-  return rowCells.every((candidate) => candidate.row === cell.row && candidate.rowSpan === 1) &&
-    columnCells.every((candidate) => candidate.column === cell.column && candidate.columnSpan === 1 && candidate.width === cell.width)
+  const clean = cell.rowSpan === 1 && cell.columnSpan === 1 &&
+    rowCells.every((candidate) => candidate.row === cell.row && candidate.rowSpan === 1) &&
+    columnCells.every((candidate) => candidate.column === cell.column && candidate.columnSpan === 1)
+  if (clean) return columnCells.every((candidate) => candidate.width === cell.width)
+  return mergedLineOpen(table, cells, cell)
+}
+
+/**
+ * 병합이 선택 행·열에 걸친 셀(2단계 C4). 편집 코어 일반 병합 경로(`table_patch.ts` `planMergedLine`)가 이 셀 기준 행 아래 추가·열 오른쪽
+ * 추가·행 삭제를 모두 받는지: 머리글 셀이 없는 표, 새 행·열에 만들 셀이 있고(기준 행·열을 덮는 셀이 모두 넣는 선을 가로지르지 않음),
+ * 기준 열(선택 셀 끝 열)의 colSpan 1 셀 너비가 하나로 정해지며, 행을 지워도 행이 남는다. 열 삭제는 코어가 따로 거부할 수 있다(선택
+ * 셀이 모든 열을 덮거나 셀이 남지 않는 행이 생길 때, 2단계 C3 열 삭제와 같다).
+ */
+function mergedLineOpen(table: ViewerTable, cells: readonly ViewerTableCell[], cell: ViewerTableCell): boolean {
+  if (cells.some((candidate) => candidate.header)) return false
+  const lastRow = cell.row + cell.rowSpan - 1
+  const rowTemplates = cells.filter((candidate) => candidate.row <= lastRow && lastRow < candidate.row + candidate.rowSpan &&
+    candidate.row + candidate.rowSpan - 1 === lastRow)
+  const lastColumn = cell.column + cell.columnSpan - 1
+  const columnTemplates = cells.filter((candidate) => candidate.column <= lastColumn && lastColumn < candidate.column + candidate.columnSpan &&
+    candidate.column + candidate.columnSpan - 1 === lastColumn)
+  const widths = new Set(cells.filter((candidate) => candidate.columnSpan === 1 && candidate.column === lastColumn).map((candidate) => candidate.width))
+  return rowTemplates.length > 0 && columnTemplates.length > 0 && widths.size === 1 && cell.rowSpan < table.rows.length
 }
 
 function isStructureEditableCell(cell: ViewerTableCell, nested: boolean): boolean {

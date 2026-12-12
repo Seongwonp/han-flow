@@ -100,7 +100,7 @@ export function documentShape(document) {
   const tables = []
   const cellOf = new Map()
   const markedAnchors = new Set()
-  const visitParagraphs = (paragraphs, cell) => {
+  const visitParagraphs = (paragraphs, cell, entry) => {
     for (const paragraph of paragraphs) {
       for (const item of paragraph.content) {
         if (item.type === 'text') {
@@ -109,6 +109,8 @@ export function documentShape(document) {
           if (cell) {
             tables[cell.table].rowInk[cell.row] += ink(item.text)
             tables[cell.table].rowHancomInk[cell.row] += hancomInk(item.text)
+            entry.ink += ink(item.text)
+            entry.hancomInk += hancomInk(item.text)
           }
         } else if (item.type === 'table') {
           if (cell) tables[cell.table].rowNested[cell.row] = true
@@ -127,9 +129,13 @@ export function documentShape(document) {
   const visitTable = (table) => {
     const index = tables.length
     const merged = table.rows.some((row) => row.cells.some((cell) => cell.rowSpan !== 1 || cell.columnSpan !== 1))
-    tables.push({ rows: table.rows.length, columns: table.columnCount, merged, rowInk: table.rows.map(() => 0), rowHancomInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false) })
+    tables.push({ rows: table.rows.length, columns: table.columnCount, merged, rowInk: table.rows.map(() => 0), rowHancomInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false), cells: [] })
     table.rows.forEach((row, rowIndex) => {
-      for (const cell of row.cells) visitParagraphs(cell.paragraphs, { table: index, row: rowIndex, column: cell.column })
+      for (const cell of row.cells) {
+        const entry = { row: rowIndex, column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, ink: 0, hancomInk: 0 }
+        tables[index].cells.push(entry)
+        visitParagraphs(cell.paragraphs, { table: index, row: rowIndex, column: cell.column }, entry)
+      }
     })
   }
   for (const section of document.sections) visitParagraphs(section.blocks)
@@ -223,14 +229,15 @@ function candidatesFor(scenarioId, contexts, shape) {
     const cell = located(context)
     if (!cell || seen.has(cell.table)) continue
     const table = shape.tables[cell.table]
+    const entry = table.cells.find((candidate) => candidate.row === cell.row && candidate.column === cell.column)
     if (table.merged) {
-      if (scenarioId === 'T4' && (table.rows < 2 || table.rowNested[cell.row])) continue
+      if (scenarioId === 'T4' && (table.rows <= entry.rowSpan || table.rowNested.slice(cell.row, cell.row + entry.rowSpan).some(Boolean))) continue
     } else {
       if (scenarioId === 'T2' && cell.row !== 0) continue
       if (scenarioId === 'T4' && (table.rows < 3 || cell.row !== 1 || table.rowNested[1])) continue
     }
     seen.add(cell.table)
-    result.push({ context, offset: 0, table: cell.table, row: cell.row, merged: table.merged })
+    result.push({ context, offset: 0, table: cell.table, row: cell.row, entry, merged: table.merged })
   }
   // 행 지우기는 글자 수 변화로도 확인하도록 글이 있는 행을 먼저 쓴다.
   if (scenarioId === 'T4') result.sort((a, b) => Number(shape.tables[b.table].rowInk[b.row] > 0) - Number(shape.tables[a.table].rowInk[a.row] > 0))
@@ -285,15 +292,38 @@ function applyScenario(scenarioId, sourcePackage, document, candidate) {
 }
 
 /** Han-Flow 다시 열기 결과가 시나리오 기대와 맞는지. */
+/**
+ * 행 지우기 기대(2단계 C4, 한/글 기준 결과와 같은 규칙): 선택 셀이 덮는 행을 모두 지우고, 그 안에만 있는 셀 글이 빠지며(걸친 병합 셀은
+ * 남는다), 남은 셀이 하나도 시작하지 않는 열 경계는 없어진다. 병합 없는 표는 선택 행 하나와 그 행 글이다.
+ */
+export function deleteRowExpectation(table, entry) {
+  const first = entry.row
+  const last = entry.row + entry.rowSpan - 1
+  const inside = (cell) => cell.row >= first && cell.row + cell.rowSpan - 1 <= last
+  const removed = table.cells.filter(inside)
+  const kept = table.cells.filter((cell) => !inside(cell))
+  let collapsed = 0
+  for (let column = 1; column < table.columns; column += 1) if (!kept.some((cell) => cell.column === column)) collapsed += 1
+  return {
+    characterDelta: -removed.reduce((sum, cell) => sum + cell.ink, 0),
+    hancomCharacterDelta: -removed.reduce((sum, cell) => sum + cell.hancomInk, 0),
+    rowDelta: -entry.rowSpan,
+    columnDelta: -collapsed
+  }
+}
+
 function expectationFor(scenario, start, candidate, shape) {
-  const characterDelta = scenario.id === 'T4' ? -shape.tables[candidate.table].rowInk[candidate.row] : scenario.characterDelta
+  const deleted = scenario.id === 'T4' ? deleteRowExpectation(shape.tables[candidate.table], candidate.entry) : undefined
+  const characterDelta = deleted ? deleted.characterDelta : scenario.characterDelta
   // 한/글 글자 수 기대(TEXT 내보내기 기준, `hancomInk`). Han-Flow 다시 열기 기대(`characterDelta`)와 다를 때만 남긴다.
-  const hancomCharacterDelta = scenario.id === 'T4' ? -shape.tables[candidate.table].rowHancomInk[candidate.row] : characterDelta
+  const hancomCharacterDelta = deleted ? deleted.hancomCharacterDelta : characterDelta
   return {
     characterDelta,
     ...(hancomCharacterDelta !== characterDelta ? { hancomCharacterDelta } : {}),
     ...(scenario.paragraphDelta !== undefined ? { paragraphDelta: scenario.paragraphDelta } : {}),
-    ...(candidate.table !== undefined ? { table: candidate.table, rowDelta: scenario.rowDelta, columnDelta: scenario.columnDelta } : {}),
+    ...(candidate.table !== undefined ? {
+      table: candidate.table, rowDelta: deleted ? deleted.rowDelta : scenario.rowDelta, columnDelta: deleted ? deleted.columnDelta : scenario.columnDelta
+    } : {}),
     tablesBefore: start.tables.length
   }
 }
