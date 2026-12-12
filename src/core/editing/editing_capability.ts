@@ -468,7 +468,8 @@ export function cellStructureBlockers(cell: ViewerTableCell, nested: boolean): C
 
 /**
  * 표 행·열 command(추가·삭제)를 이 셀 기준으로 열 수 없는 이유(`tableStructureBlockers`). 순서는 고정이다.
- * - `merged-table`: 표 어딘가에 행·열 병합 셀(rowSpan·colSpan이 1이 아님)이 있다
+ * - `merged-table`: 표 어딘가에 행·열 병합 셀(rowSpan·colSpan이 1이 아님)이 있고, 그 병합이 이 셀의 행·열에 걸친다
+ *   (병합이 선택 행·열 밖에만 있으면 연다, {@link mergedTableCellOpen}, 2단계 C3)
  * - `header`: 머리글 셀
  * 셀 내용(여러 run·빈 문단·개체 문단, 2단계 C1)과 표 깊이(안쪽 표의 셀·안쪽 표가 든 바깥 표, 2단계 C2)는 보지 않는다. 편집
  * 코어(`table_patch.ts` `assertRectangularTable`)는 같은 geometry를 원문에서 다시 검사한다.
@@ -477,11 +478,48 @@ export type TableStructureBlocker = 'merged-table' | 'header'
 
 export function tableStructureBlockers(table: ViewerTable, cell: ViewerTableCell): TableStructureBlocker[] {
   const blockers: TableStructureBlocker[] = []
-  if (table.rows.some((row) => row.cells.some((candidate) => candidate.rowSpan !== 1 || candidate.columnSpan !== 1))) {
+  if (
+    table.rows.some((row) => row.cells.some((candidate) => candidate.rowSpan !== 1 || candidate.columnSpan !== 1)) &&
+    !mergedTableCellOpen(table, cell)
+  ) {
     blockers.push('merged-table')
   }
   if (cell.header) blockers.push('header')
   return blockers
+}
+
+/**
+ * 병합 셀이 있는 표에서 이 셀 기준 행·열 command를 열 수 있는지(2단계 C3). 셀이 표 칸을 빈틈·겹침 없이 한 번씩 덮고(행 순서 =
+ * `row`, 행 안 `column` 오름차순), 선택 셀은 1×1, 선택 행을 덮는 셀은 모두 그 행에서 시작하는 rowSpan 1 셀, 선택 열을 덮는 셀은
+ * 모두 그 열에서 시작하는 colSpan 1 셀이고 너비가 같아야 한다. 편집 코어(`table_patch.ts` `assertMergedTable`)가 원문에서 같은
+ * 조건을 다시 본다.
+ */
+function mergedTableCellOpen(table: ViewerTable, cell: ViewerTableCell): boolean {
+  const rowCount = table.rows.length
+  const columnCount = table.columnCount
+  if (table.rowCount !== rowCount || !Number.isSafeInteger(columnCount) || columnCount < 1) return false
+  const covered = new Uint8Array(rowCount * columnCount)
+  const cells: ViewerTableCell[] = []
+  for (const [rowIndex, row] of table.rows.entries()) {
+    let previousColumn = -1
+    for (const candidate of row.cells) {
+      const { row: start, column, rowSpan, columnSpan } = candidate
+      if (
+        start !== rowIndex || ![column, rowSpan, columnSpan].every(Number.isSafeInteger) || column <= previousColumn ||
+        rowSpan < 1 || columnSpan < 1 || start + rowSpan > rowCount || column + columnSpan > columnCount
+      ) return false
+      previousColumn = column
+      for (let r = start; r < start + rowSpan; r += 1) {
+        for (let c = column; c < column + columnSpan; c += 1) covered[r * columnCount + c] += 1
+      }
+      cells.push(candidate)
+    }
+  }
+  if (covered.some((count) => count !== 1) || cell.rowSpan !== 1 || cell.columnSpan !== 1) return false
+  const rowCells = cells.filter((candidate) => candidate.row <= cell.row && cell.row < candidate.row + candidate.rowSpan)
+  const columnCells = cells.filter((candidate) => candidate.column <= cell.column && cell.column < candidate.column + candidate.columnSpan)
+  return rowCells.every((candidate) => candidate.row === cell.row && candidate.rowSpan === 1) &&
+    columnCells.every((candidate) => candidate.column === cell.column && candidate.columnSpan === 1 && candidate.width === cell.width)
 }
 
 function isStructureEditableCell(cell: ViewerTableCell, nested: boolean): boolean {

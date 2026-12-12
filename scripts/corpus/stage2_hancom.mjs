@@ -20,6 +20,7 @@ import { readManifest, REAL_CORPUS_ROOT } from './real_corpus.mjs'
 // 시나리오(capability가 연 대상만 고른다. capability가 열었는데 core가 거부하거나 결과가 어긋나면 mismatch로 센다):
 //   T1 표 셀 문단 두 글자 뒤 Enter(개체 없는 문단) — 글자 +0, 문단 +1
 //   T2 표 첫 행 아래 행 추가 · T3 표 열 추가 · T4 3행 이상 표의 둘째 행 지우기(안쪽 표 없는 행)
+//   (문서에 행·열이 열린 병합 표가 있으면 T2–T4는 그 표를 먼저 고르고 처음 열린 셀 기준으로 한다. 보고서 target.mergedTable, 2단계 C3)
 //   O1 개체(그림·표)가 든 문단 Enter(`structureSplit`) — 글자 +0, 문단 +1
 // 보고서·console에는 익명 id·수치만 남긴다(문서 글·파일 이름은 남기지 않는다).
 //
@@ -60,6 +61,35 @@ function pick(module, names) {
 const message = (error) => String(error instanceof Error ? error.message : error).slice(0, 160)
 const SURROGATE = /[\uD800-\uDFFF]/
 const ink = (text) => (String(text ?? '').match(/\S/gu) ?? []).length
+
+// 한/글 `GetTextFile('TEXT')`는 ANSI(CP949) 글로 내보내며 CP949에 없는 글자를 10진 문자 참조(`&#9747;` 꼴)로 쓰는 것으로 본다. R001 T4
+// (병합 표 행 지우기)에서 지운 행의 U+2613 한 글자를 한/글 글자 수는 7(`&#9747;` 길이)로 셌다: 저장본 `hp:t`와 한/글 다시 저장본은
+// 둘 다 그 행만 빠졌고(-14) 한/글 글자 수만 -20이었다. 그래서 한/글 글자 수 기대는 CP949에 없는 글자를 참조 길이로 센다.
+// CP949 글자 집합은 WHATWG euc-kr(= windows-949) decoder로 두 byte 코드를 모두 풀어 만든다.
+let cp949
+function cp949Characters() {
+  if (cp949) return cp949
+  cp949 = new Set()
+  const decoder = new TextDecoder('euc-kr')
+  for (let lead = 0x81; lead <= 0xfe; lead++) {
+    for (let trail = 0x41; trail <= 0xfe; trail++) {
+      const text = decoder.decode(Uint8Array.of(lead, trail))
+      if (text.length === 1 && text !== '�') cp949.add(text)
+    }
+  }
+  return cp949
+}
+
+/** 한/글 TEXT 내보내기 기준 공백 아닌 글자 수(CP949에 없는 글자는 `&#<10진>;` 길이로 센다). */
+export function hancomInk(text) {
+  let sum = 0
+  for (const character of String(text ?? '')) {
+    if (/\s/u.test(character)) continue
+    const code = character.codePointAt(0)
+    sum += code < 0x80 || cp949Characters().has(character) ? 1 : `&#${code};`.length
+  }
+  return sum
+}
 const anchorKey = (sectionPath, textNodeId) => `${sectionPath}|${textNodeId}`
 
 /**
@@ -76,7 +106,10 @@ export function documentShape(document) {
         if (item.type === 'text') {
           if (paragraph.marker && item.sourceAnchor) markedAnchors.add(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId))
           if (cell && item.sourceAnchor) cellOf.set(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId), cell)
-          if (cell) tables[cell.table].rowInk[cell.row] += ink(item.text)
+          if (cell) {
+            tables[cell.table].rowInk[cell.row] += ink(item.text)
+            tables[cell.table].rowHancomInk[cell.row] += hancomInk(item.text)
+          }
         } else if (item.type === 'table') {
           if (cell) tables[cell.table].rowNested[cell.row] = true
           visitTable(item)
@@ -93,7 +126,8 @@ export function documentShape(document) {
   }
   const visitTable = (table) => {
     const index = tables.length
-    tables.push({ rows: table.rows.length, columns: table.columnCount, rowInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false) })
+    const merged = table.rows.some((row) => row.cells.some((cell) => cell.rowSpan !== 1 || cell.columnSpan !== 1))
+    tables.push({ rows: table.rows.length, columns: table.columnCount, merged, rowInk: table.rows.map(() => 0), rowHancomInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false) })
     table.rows.forEach((row, rowIndex) => {
       for (const cell of row.cells) visitParagraphs(cell.paragraphs, { table: index, row: rowIndex, column: cell.column })
     })
@@ -180,7 +214,8 @@ function candidatesFor(scenarioId, contexts, shape) {
     ]
     return ordered.map((context) => ({ context, offset: context.text.length >= 3 ? 2 : context.text.length }))
   }
-  // 표 command: `hp:t`가 있는 셀 글자, 표마다 한 번(앞 셀부터).
+  // 표 command: `hp:t`가 있는 셀 글자, 표마다 한 번(앞 셀부터). 병합 표(2단계 C3)는 병합이 선택 행·열에 걸치지 않는 셀만 열리므로
+  // 첫 행·둘째 행 조건 없이 처음 열린 셀을 쓴다(T4는 2행 이상, 안쪽 표 없는 행).
   const seen = new Set()
   const result = []
   for (const context of contexts) {
@@ -188,13 +223,19 @@ function candidatesFor(scenarioId, contexts, shape) {
     const cell = located(context)
     if (!cell || seen.has(cell.table)) continue
     const table = shape.tables[cell.table]
-    if (scenarioId === 'T2' && cell.row !== 0) continue
-    if (scenarioId === 'T4' && (table.rows < 3 || cell.row !== 1 || table.rowNested[1])) continue
+    if (table.merged) {
+      if (scenarioId === 'T4' && (table.rows < 2 || table.rowNested[cell.row])) continue
+    } else {
+      if (scenarioId === 'T2' && cell.row !== 0) continue
+      if (scenarioId === 'T4' && (table.rows < 3 || cell.row !== 1 || table.rowNested[1])) continue
+    }
     seen.add(cell.table)
-    result.push({ context, offset: 0, table: cell.table, row: cell.row })
+    result.push({ context, offset: 0, table: cell.table, row: cell.row, merged: table.merged })
   }
   // 행 지우기는 글자 수 변화로도 확인하도록 글이 있는 행을 먼저 쓴다.
   if (scenarioId === 'T4') result.sort((a, b) => Number(shape.tables[b.table].rowInk[b.row] > 0) - Number(shape.tables[a.table].rowInk[a.row] > 0))
+  // 문서에 열린 병합 표가 있으면 한/글 확인 대상으로 그 표를 먼저 쓴다(정렬은 안정적이라 나머지 순서는 그대로다).
+  result.sort((a, b) => Number(b.merged) - Number(a.merged))
   return result
 }
 
@@ -246,8 +287,11 @@ function applyScenario(scenarioId, sourcePackage, document, candidate) {
 /** Han-Flow 다시 열기 결과가 시나리오 기대와 맞는지. */
 function expectationFor(scenario, start, candidate, shape) {
   const characterDelta = scenario.id === 'T4' ? -shape.tables[candidate.table].rowInk[candidate.row] : scenario.characterDelta
+  // 한/글 글자 수 기대(TEXT 내보내기 기준, `hancomInk`). Han-Flow 다시 열기 기대(`characterDelta`)와 다를 때만 남긴다.
+  const hancomCharacterDelta = scenario.id === 'T4' ? -shape.tables[candidate.table].rowHancomInk[candidate.row] : characterDelta
   return {
     characterDelta,
+    ...(hancomCharacterDelta !== characterDelta ? { hancomCharacterDelta } : {}),
     ...(scenario.paragraphDelta !== undefined ? { paragraphDelta: scenario.paragraphDelta } : {}),
     ...(candidate.table !== undefined ? { table: candidate.table, rowDelta: scenario.rowDelta, columnDelta: scenario.columnDelta } : {}),
     tablesBefore: start.tables.length
@@ -351,6 +395,7 @@ async function runDocument(input, outDirectory, startFrom, rhwpState) {
       textLength: chosen.candidate.context.text.length,
       offset: chosen.candidate.offset,
       ...(chosen.candidate.table !== undefined ? { table: chosen.candidate.table, row: chosen.candidate.row } : {}),
+      ...(chosen.candidate.merged ? { mergedTable: true } : {}),
       ...(chosen.candidate.context.tableParagraph ? { tableParagraph: true } : {}),
       ...(chosen.candidate.context.objectParagraph ? { objectParagraph: true } : {})
     }
@@ -413,9 +458,9 @@ async function checkWithHancom(documents) {
     if (hancom.opened) {
       hancom.pageDelta = result.pages - base.result.pages
       hancom.characterDelta = result.nonWhitespaceCharacters - base.result.nonWhitespaceCharacters
-      hancom.expectedCharacterDelta = job.row.expected.characterDelta
+      hancom.expectedCharacterDelta = job.row.expected.hancomCharacterDelta ?? job.row.expected.characterDelta
       hancom.pagesOk = ALLOWED_PAGE_DELTA[scenario.id].includes(hancom.pageDelta)
-      hancom.charactersOk = hancom.characterDelta === job.row.expected.characterDelta
+      hancom.charactersOk = hancom.characterDelta === hancom.expectedCharacterDelta
       // 글자 수가 그대로여야 하는 편집은 한/글이 읽은 글(공백 제외)도 시작 파일과 같아야 한다(본문 대신 SHA-256만 비교).
       if (job.row.expected.characterDelta === 0) hancom.textSameAsStart = Boolean(result.textSha256) && result.textSha256 === base.result.textSha256
       if (shape && !shape.error && base.shape && !base.shape.error) {
@@ -455,7 +500,7 @@ function reportLine(document, row, hancom) {
   if (!row.applicable) return `${document.id} ${row.scenario} 해당 없음(${row.reason}${row.mismatches.length ? `, 불일치 ${row.mismatches.length}` : ''})`
   if (row.error) return `${document.id} ${row.scenario} ${scenario.label} 실패: 저장·다시 열기 오류`
   const reopen = row.reopen
-  let line = `${document.id} ${row.scenario} ${scenario.label} · Han-Flow 다시 열기 ${reopen.ok ? '통과' : '실패'}(문단 ${signed(reopen.paragraphDelta)}, 글자 ${signed(reopen.characterDelta)})`
+  let line = `${document.id} ${row.scenario} ${scenario.label}${row.target?.mergedTable ? '(병합 표)' : ''} · Han-Flow 다시 열기 ${reopen.ok ? '통과' : '실패'}(문단 ${signed(reopen.paragraphDelta)}, 글자 ${signed(reopen.characterDelta)})`
   if (hancom) {
     const h = row.hancom
     if (!h) line += ' · 한/글 확인 안 함'

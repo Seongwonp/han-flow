@@ -183,6 +183,11 @@ interface SimpleTable {
   selectedColumnIndex: number
   selectedRowHeight: number
   selectedColumnWidth: number
+  /**
+   * 행(`hp:tr`)마다 선택 열에서 시작하는 셀(`colAddr` = 선택 열). 병합 없는 표는 행마다 그 열의 셀이고, 병합 표(2단계 C3)는
+   * 위에서 내려온 세로 병합 셀이 그 열을 덮는 행이면 undefined다.
+   */
+  columnCells: (SourceElement | undefined)[]
 }
 
 /** 셀의 `hp:subList` 하나가 단순 텍스트 문단(run 하나·`hp:t` 하나)만 담는지 검사한다. 검사 순서·message는 전과 같다. */
@@ -213,10 +218,115 @@ function assertSimpleCellContent(
 interface RectangularTableOptions {
   simpleContent: boolean
   innerTables: boolean
+  /** true면 병합 셀이 있는 표도 선택 셀의 행·열에 병합이 걸치지 않을 때 받는다({@link assertMergedTable}, 2단계 C3). */
+  mergedCells: boolean
 }
 
-const MERGE_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: true, innerTables: false }
-const ROW_COLUMN_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: false, innerTables: true }
+const MERGE_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: true, innerTables: false, mergedCells: false }
+const ROW_COLUMN_TABLE_OPTIONS: RectangularTableOptions = { simpleContent: false, innerTables: true, mergedCells: true }
+
+/** 병합 표에서 선택 셀의 행·열에 병합이 걸쳐 행·열 command를 열 수 없을 때의 message. */
+const MERGED_TABLE_MESSAGE = '병합 셀이 선택한 행·열에 걸친 표에는 아직 행·열을 편집할 수 없습니다.'
+
+function hasMergedCell(tree: SourceTree, rows: readonly SourceElement[]): boolean {
+  return rows.some((row) => children(row, 'hp:tc').some((cell) => {
+    const span = firstChild(cell, 'hp:cellSpan')
+    return span !== undefined && (Number(attr(tree, span, 'rowSpan')) !== 1 || Number(attr(tree, span, 'colSpan')) !== 1)
+  }))
+}
+
+interface MergedSlot {
+  cell: SourceElement
+  row: number
+  column: number
+  rowSpan: number
+  columnSpan: number
+  height: number
+  width: number
+}
+
+/**
+ * 병합 셀이 있는 표의 행·열 command 조건(2단계 C3). 셀이 표 칸(grid)을 빈틈·겹침 없이 한 번씩 덮어야 하고(주소·span이 범위 안,
+ * 행 안 `colAddr` 오름차순, `rowAddr` = 행 순서), 선택 셀은 1×1이며, 선택 행을 덮는 셀은 모두 그 행에서 시작하는 `rowSpan` 1 셀
+ * (가로 병합은 된다), 선택 열을 덮는 셀은 모두 그 열에서 시작하는 `colSpan` 1 셀(세로 병합은 된다)이어야 한다. 그러면 행·열을
+ * 더하거나 지워도 다른 병합 셀의 span은 그대로이고 뒤 셀 주소만 옮기면 된다. 셀 영역 목록(`hp:cellzoneList`)이 있는 표는 받지
+ * 않는다. capability(`editing_capability.ts` `tableStructureBlockers`)가 같은 조건(과 열 너비가 같은지)을 decode 결과에서 본다.
+ */
+function assertMergedTable(
+  context: TableContext,
+  rows: readonly SourceElement[],
+  rowCount: number,
+  columnCount: number
+): SimpleTable {
+  const { tree, row: selectedRow, cell: selectedCell, table } = context
+  if (firstChild(table, 'hp:cellzoneList')) throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+  const slots: MergedSlot[] = []
+  const covered = new Uint8Array(rowCount * columnCount)
+  rows.forEach((row, rowIndex) => {
+    if (attr(tree, row, 'id') !== undefined) {
+      throw new HwpxEditConflictError('고유 ID가 있는 행은 아직 복제할 수 없습니다.')
+    }
+    let previousColumn = -1
+    for (const cell of children(row, 'hp:tc')) {
+      if (attr(tree, cell, 'id') !== undefined) {
+        throw new HwpxEditConflictError('고유 ID가 있는 셀은 아직 복제할 수 없습니다.')
+      }
+      const address = firstChild(cell, 'hp:cellAddr')
+      const span = firstChild(cell, 'hp:cellSpan')
+      const cellSize = firstChild(cell, 'hp:cellSz')
+      if (!address || !span || !cellSize) throw new HwpxEditConflictError('병합 표의 셀 주소·span이 표 칸과 맞지 않습니다.')
+      const slot: MergedSlot = {
+        cell,
+        row: Number(attr(tree, address, 'rowAddr')),
+        column: Number(attr(tree, address, 'colAddr')),
+        rowSpan: Number(attr(tree, span, 'rowSpan')),
+        columnSpan: Number(attr(tree, span, 'colSpan')),
+        height: Number(attr(tree, cellSize, 'height')),
+        width: Number(attr(tree, cellSize, 'width'))
+      }
+      if (
+        slot.row !== rowIndex || ![slot.column, slot.rowSpan, slot.columnSpan].every(Number.isSafeInteger) ||
+        slot.column <= previousColumn || slot.rowSpan < 1 || slot.columnSpan < 1 ||
+        slot.row + slot.rowSpan > rowCount || slot.column + slot.columnSpan > columnCount
+      ) throw new HwpxEditConflictError('병합 표의 셀 주소·span이 표 칸과 맞지 않습니다.')
+      if (!Number.isFinite(slot.height) || slot.height < 0) throw new HwpxEditConflictError('표 셀 높이가 올바르지 않습니다.')
+      if (!Number.isFinite(slot.width) || slot.width < 0) throw new HwpxEditConflictError('표 셀 너비가 올바르지 않습니다.')
+      if (children(cell, 'hp:subList').length !== 1) {
+        throw new HwpxEditConflictError('문단 목록(subList)이 하나가 아닌 셀이 있는 표의 행·열은 아직 편집할 수 없습니다.')
+      }
+      if (cell === selectedCell && attr(tree, cell, 'header') === '1') {
+        throw new HwpxEditConflictError('반복 머리글 행을 기준으로 행을 추가할 수 없습니다.')
+      }
+      previousColumn = slot.column
+      for (let r = slot.row; r < slot.row + slot.rowSpan; r += 1) {
+        for (let c = slot.column; c < slot.column + slot.columnSpan; c += 1) covered[r * columnCount + c] += 1
+      }
+      slots.push(slot)
+    }
+  })
+  if (covered.some((count) => count !== 1)) throw new HwpxEditConflictError('병합 표의 셀이 표 칸을 빈틈·겹침 없이 덮지 않습니다.')
+  const selected = slots.find((slot) => slot.cell === selectedCell)
+  const selectedRowIndex = rows.indexOf(selectedRow)
+  if (!selected || selectedRowIndex < 0) throw new HwpxEditConflictError('선택한 표 행을 찾을 수 없습니다.')
+  const rowClean = slots
+    .filter((slot) => slot.row <= selected.row && selected.row < slot.row + slot.rowSpan)
+    .every((slot) => slot.row === selected.row && slot.rowSpan === 1)
+  const columnClean = slots
+    .filter((slot) => slot.column <= selected.column && selected.column < slot.column + slot.columnSpan)
+    .every((slot) => slot.column === selected.column && slot.columnSpan === 1)
+  if (selected.rowSpan !== 1 || selected.columnSpan !== 1 || !rowClean || !columnClean) {
+    throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+  }
+  return {
+    rows: [...rows],
+    columnCount,
+    selectedRowIndex,
+    selectedColumnIndex: selected.column,
+    selectedRowHeight: Math.max(...slots.filter((slot) => slot.row === selected.row).map((slot) => slot.height)),
+    selectedColumnWidth: selected.width,
+    columnCells: rows.map((row) => slots.find((slot) => slot.cell.parent === row && slot.column === selected.column)?.cell)
+  }
+}
 
 function assertRectangularTable(context: TableContext, options: RectangularTableOptions): SimpleTable {
   const { tree, table, row: selectedRow, cell: selectedCell } = context
@@ -238,6 +348,7 @@ function assertRectangularTable(context: TableContext, options: RectangularTable
   if (!options.innerTables && findFirstSourceElement(table, 'hp:tbl')) {
     throw new HwpxEditConflictError('중첩 표가 있는 표에는 아직 행을 추가할 수 없습니다.')
   }
+  if (options.mergedCells && hasMergedCell(tree, rows)) return assertMergedTable(context, rows, rowCount, columnCount)
   let selectedRowHeight = 0
   let selectedColumnIndex = -1
   let selectedColumnWidth = 0
@@ -296,7 +407,8 @@ function assertRectangularTable(context: TableContext, options: RectangularTable
   if (selectedRowIndex < 0) throw new HwpxEditConflictError('선택한 표 행을 찾을 수 없습니다.')
   if (selectedColumnIndex < 0) throw new HwpxEditConflictError('선택한 표 열을 찾을 수 없습니다.')
   // 선언 표 크기가 선택 행·열보다 작은 표(변환본 안쪽 표 등)도 추가는 받는다(크기를 더할 뿐이다). 삭제는 각 planner가 거부한다.
-  return { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedRowHeight, selectedColumnWidth }
+  const columnCells = rows.map((row) => children(row, 'hp:tc')[selectedColumnIndex])
+  return { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedRowHeight, selectedColumnWidth, columnCells }
 }
 
 // ---------------------------------------------------------------------------
@@ -800,14 +912,22 @@ export function planMergeTableCellRight(
 // 열 추가·삭제
 
 /** 선택 열의 셀 너비가 모든 행에서 같은지 확인하고 열의 셀 목록을 돌려준다. */
-function uniformColumnCells(context: TableContext, table: SimpleTable, message: string): SourceElement[] {
-  const cells = table.rows.map((row) => children(row, 'hp:tc')[table.selectedColumnIndex])
-  for (const cell of cells) {
-    if (numberAttr(context.tree, firstChild(cell, 'hp:cellSz'), 'width') !== table.selectedColumnWidth) {
+function uniformColumnCells(context: TableContext, table: SimpleTable, message: string): (SourceElement | undefined)[] {
+  for (const cell of table.columnCells) {
+    if (cell && numberAttr(context.tree, firstChild(cell, 'hp:cellSz'), 'width') !== table.selectedColumnWidth) {
       throw new HwpxEditConflictError(message)
     }
   }
-  return cells
+  return table.columnCells
+}
+
+/** 행의 셀 가운데 `colAddr`가 `column`보다 큰 셀의 `colAddr`를 `delta`만큼 옮긴다(병합 표는 셀 순서와 열 번호가 다르다). */
+function shiftColumnAddresses(draft: TableDraft, tree: SourceTree, row: SourceElement, column: number, delta: number): void {
+  for (const cell of children(row, 'hp:tc')) {
+    const address = firstChild(cell, 'hp:cellAddr')!
+    const current = Number(attr(tree, address, 'colAddr'))
+    if (current > column) setSourceAttribute(draft.tree, draft.map(address), 'colAddr', String(current + delta))
+  }
 }
 
 export function planInsertTableColumnAfter(
@@ -822,11 +942,12 @@ export function planInsertTableColumnAfter(
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   const selectedCells = uniformColumnCells(context, simple, '행마다 너비가 다른 열은 아직 추가할 수 없습니다.')
   const paragraphId = nextParagraphId(context.tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
-  const clones = selectedCells.map((cell) => cloneEmptyCell(context, cell, selectedColumnIndex + 1, paragraphId))
+  // 병합 표에서 세로 병합 셀이 선택 열을 덮는 행은 복제할 셀이 없다(그 병합 셀의 복제본이 같은 span으로 덮는다).
+  const clones = selectedCells.map((cell) => cell && cloneEmptyCell(context, cell, selectedColumnIndex + 1, paragraphId))
   // 선택 행 위에 새로 끼는 `hp:t`는 복제한 셀(복합 콘텐츠 셀은 빈 문단 하나로 줄였다) 기준으로 센다.
   const insertedTextsBeforeSelection = clones
     .slice(0, selectedRowIndex)
-    .reduce((count, cell) => count + findDescendantSourceElements(cell, 'hp:t').length, 0)
+    .reduce((count, cell) => count + (cell ? findDescendantSourceElements(cell, 'hp:t').length : 0), 0)
 
   const { tree } = context
   const draft = draftTable(context)
@@ -839,11 +960,10 @@ export function planInsertTableColumnAfter(
     String(Number(attr(tree, tableSize, 'width')) + selectedColumnWidth)
   )
   rows.forEach((row, rowIndex) => {
-    const cells = children(row, 'hp:tc')
-    for (let columnIndex = selectedColumnIndex + 1; columnIndex < cells.length; columnIndex += 1) {
-      setSourceAttribute(draft.tree, draft.map(firstChild(cells[columnIndex], 'hp:cellAddr')!), 'colAddr', String(columnIndex + 1))
-    }
-    insertAfter(draft, draft.map(cells[selectedColumnIndex]), clones[rowIndex])
+    shiftColumnAddresses(draft, tree, row, selectedColumnIndex, 1)
+    const source = selectedCells[rowIndex]
+    const clone = clones[rowIndex]
+    if (source && clone) insertAfter(draft, draft.map(source), clone)
   })
   const shift = (id: string): string => shiftTextNodeId(selection.sectionPath, id, insertedTextsBeforeSelection)
   return {
@@ -870,13 +990,19 @@ export function planDeleteTableColumn(
     throw new HwpxEditConflictError('표에는 하나 이상의 열이 남아 있어야 합니다.')
   }
   const selectedCells = uniformColumnCells(context, simple, '행마다 너비가 다른 열은 아직 삭제할 수 없습니다.')
+  const removedCells = selectedCells.filter((cell): cell is SourceElement => cell !== undefined)
+  // 병합 표: 지운 뒤 셀이 하나도 남지 않는 행(`hp:tr`)은 만들지 않는다.
+  if (rows.some((row) => children(row, 'hp:tc').every((cell) => removedCells.includes(cell)))) {
+    throw new HwpxEditConflictError(MERGED_TABLE_MESSAGE)
+  }
   const selectedRowCells = children(rows[selectedRowIndex], 'hp:tc')
-  const targetCell = selectedRowCells[selectedColumnIndex + 1] ?? selectedRowCells[selectedColumnIndex - 1]
+  const selectedPosition = selectedRowCells.indexOf(context.cell)
+  const targetCell = selectedRowCells[selectedPosition + 1] ?? selectedRowCells[selectedPosition - 1]
   const targetText = targetCell && findFirstSourceElement(targetCell, 'hp:t')
   if (!targetText) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
   const { sectionPath } = selection
   const targetOriginalOrdinal = ordinalOf(sourcePackage, sectionPath, targetText)
-  const deletedTextsBeforeTarget = selectedCells.reduce(
+  const deletedTextsBeforeTarget = removedCells.reduce(
     (count, cell) => count + findDescendantSourceElements(cell, 'hp:t').filter(
       (text) => ordinalOf(sourcePackage, sectionPath, text) < targetOriginalOrdinal
     ).length,
@@ -893,13 +1019,11 @@ export function planDeleteTableColumn(
   const draft = draftTable(context)
   setSourceAttribute(draft.tree, draft.map(context.table), 'colCnt', String(columnCount - 1))
   setSourceAttribute(draft.tree, draft.map(tableSize), 'width', String(tableWidth - selectedColumnWidth))
-  for (const row of rows) {
-    const cells = children(row, 'hp:tc')
-    for (let columnIndex = selectedColumnIndex + 1; columnIndex < cells.length; columnIndex += 1) {
-      setSourceAttribute(draft.tree, draft.map(firstChild(cells[columnIndex], 'hp:cellAddr')!), 'colAddr', String(columnIndex - 1))
-    }
-    removeNode(draft.tree, draft.map(cells[selectedColumnIndex]))
-  }
+  rows.forEach((row, rowIndex) => {
+    shiftColumnAddresses(draft, tree, row, selectedColumnIndex, -1)
+    const removed = selectedCells[rowIndex]
+    if (removed) removeNode(draft.tree, draft.map(removed))
+  })
   return {
     command: fragmentCommand(sectionPath, normalized.start.textNodeId, draft, targetTextNodeId),
     selectionAfter: caret(sectionPath, targetTextNodeId)

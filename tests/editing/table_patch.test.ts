@@ -82,7 +82,7 @@ describe('HWPX 표 행 patch', () => {
       anchorOffset: 0,
       focusTextNodeId: mergedAnchor.textNodeId,
       focusOffset: 0
-    })).toThrow('병합·span')
+    })).toThrow('병합 셀이 선택한 행·열에 걸친')
 
     const source = await HwpxSourcePackage.open(fixture)
     const header = listHwpxTextAnchors(source, sectionPath).find((item) => item.text === '공개 헤더')!
@@ -207,7 +207,7 @@ describe('HWPX 표 열 patch', () => {
       anchorOffset: 0,
       focusTextNodeId: mergedAnchor.textNodeId,
       focusOffset: 0
-    })).toThrow('병합·span')
+    })).toThrow('병합 셀이 선택한 행·열에 걸친')
 
     const source = await HwpxSourcePackage.open(fixture)
     const uneven = source.withEntry(sectionPath, Buffer.from(
@@ -351,7 +351,7 @@ describe('HWPX 표 열 patch', () => {
       anchorOffset: 0,
       focusTextNodeId: mergedAnchor.textNodeId,
       focusOffset: 0
-    })).toThrow('병합·span')
+    })).toThrow('병합 셀이 선택한 행·열에 걸친')
   })
 })
 
