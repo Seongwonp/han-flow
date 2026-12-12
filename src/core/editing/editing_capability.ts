@@ -49,6 +49,11 @@ export type EditingCapabilityReason =
   | 'FOOTNOTE_POSITION'
   /** 머리말·꼬리말(그 안 글상자 포함)에는 각주·미주를 넣지 않는다(한/글도 막는다). */
   | 'NOTE_IN_HEADER_FOOTER'
+  /**
+   * 쪽을 넘어 나뉜 표 셀 조각(layout `splitTop`·`splitBottom`)의 쪽 경계. 조각 안 글자 입력·문단 나눔은 하지만 경계를 넘는 문단 병합은
+   * 막는다(앞뒤 문단이 서로 다른 쪽에 있어 caret 복원을 검증하지 않았다).
+   */
+  | 'TABLE_CELL_FRAGMENT'
 
 export interface EditingCapabilityState {
   available: boolean

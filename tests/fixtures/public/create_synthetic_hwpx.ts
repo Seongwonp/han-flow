@@ -165,6 +165,38 @@ export function createCellFragmentHwpx(directory: string, fileName = 'han-flow-c
   return path
 }
 
+/**
+ * 쪽을 넘는 한 열 바깥 표(직접 작성). 1행은 회색 구역 제목 행(머리글 아님), 2행 한 셀에 글자 문단 9개, 6열×5행 안쪽 표가 든 문단,
+ * 글자 문단 3개가 차례로 든다. 측정 높이로 나누면 2행 셀이 안쪽 표 문단 앞에서 두 조각으로 나뉘어 뒤 조각에 안쪽 표가 간다.
+ */
+export const SPLIT_NESTED_TABLE_TEXTS = {
+  heading: '구역 제목',
+  before: Array.from({ length: 9 }, (_, index) => `앞 문단 ${index + 1}`),
+  nested: Array.from({ length: 5 }, (_, row) => Array.from({ length: 6 }, (_, column) => `N${row + 1}${column + 1}`)),
+  after: Array.from({ length: 3 }, (_, index) => `뒤 문단 ${index + 1}`)
+}
+
+export function createSplitNestedTableHwpx(directory: string, fileName = 'han-flow-split-nested-table.hwpx'): string {
+  const texts = SPLIT_NESTED_TABLE_TEXTS
+  const textParagraph = (text: string) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="1500"/></hp:linesegarray></hp:p>`
+  const nestedRows = texts.nested.map((cells, row) => `<hp:tr>${cells.map((text, column) =>
+    `<hp:tc borderFillIDRef="1"><hp:cellAddr colAddr="${column}" rowAddr="${row}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="1900" height="1200"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="1000"/></hp:linesegarray></hp:p></hp:subList></hp:tc>`
+  ).join('')}</hp:tr>`).join('')
+  const nestedParagraph = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:tbl id="nested-table" rowCnt="5" colCnt="6" pageBreak="NONE" repeatHeader="1"><hp:sz width="11400" height="6000"/><hp:pos treatAsChar="1" flowWithText="1" vertRelTo="PARA"/>${nestedRows}</hp:tbl></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="6000"/></hp:linesegarray></hp:p>`
+  const body = [...texts.before.map(textParagraph), nestedParagraph, ...texts.after.map(textParagraph)].join('')
+  const section = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="14000" height="21000"><hp:margin left="1000" right="1000" top="1000" bottom="1000" header="300" footer="300"/></hp:pagePr></hp:secPr><hp:tbl id="split-outer-table" rowCnt="2" colCnt="1" pageBreak="CELL" repeatHeader="1"><hp:sz width="12000" height="26200"/><hp:pos treatAsChar="1" flowWithText="1" vertRelTo="PARA"/><hp:tr><hp:tc borderFillIDRef="1" header="0"><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="12000" height="1000"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${texts.heading}</hp:t></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="800"/></hp:linesegarray></hp:p></hp:subList></hp:tc></hp:tr><hp:tr><hp:tc borderFillIDRef="1" header="0"><hp:cellAddr colAddr="0" rowAddr="1"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="12000" height="25200"/><hp:cellMargin left="100" right="100" top="100" bottom="100"/><hp:subList vertAlign="TOP">${body}</hp:subList></hp:tc></hp:tr></hp:tbl></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="26200"/></hp:linesegarray></hp:p>
+</hs:sec>`
+  const path = join(directory, fileName)
+  const zip = new AdmZip()
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(section))
+  zip.writeZip(path)
+  return path
+}
+
 export function createTableColumnHwpx(directory: string, fileName = 'han-flow-table-column.hwpx'): string {
   const path = join(directory, fileName)
   const zip = new AdmZip(undefined, { noSort: true })

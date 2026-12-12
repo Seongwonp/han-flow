@@ -108,7 +108,7 @@ describe('DOM 측정 마커', () => {
     })).toBe(true)
   })
 
-  test('병합·머리글·여러 run 셀은 text 전용으로, 셀 조각과 측정용 렌더는 편집하지 않는다', () => {
+  test('병합·머리글·여러 run 셀과 쪽을 넘어 나뉜 셀 조각은 text 전용으로, 측정용 렌더는 편집하지 않는다', () => {
     const table = topParagraph.content[0]
     if (table.type !== 'table') throw new Error('테스트 표가 없습니다.')
     const cell = table.rows[0].cells[0]
@@ -127,9 +127,11 @@ describe('DOM 측정 마커', () => {
       ...cell,
       paragraphs: [{ ...nestedParagraph, content: [anchored(20), anchored(21)] }]
     })).toBe('text')
+    // 쪽을 넘어 나뉜 셀 조각은 글자 전용으로 편집한다(조각 경계 병합은 `fragmentBoundaryGate`가 막는다).
     for (const fragment of [{ splitTop: true }, { splitBottom: true }]) {
-      expect(tableCellEditingMode({ ...cell, ...fragment })).toBeUndefined()
-      expect(tableCellEditingMode({ ...cell, ...fragment, header: true })).toBeUndefined()
+      expect(tableCellEditingMode({ ...cell, ...fragment })).toBe('text')
+      expect(tableCellEditingMode({ ...cell, ...fragment, header: true })).toBe('text')
+      expect(tableCellEditingMode({ ...cell, ...fragment }, true)).toBeUndefined()
     }
     expect(tableCellEditingMode({
       ...cell,

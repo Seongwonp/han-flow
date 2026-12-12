@@ -88,6 +88,8 @@ export function editingCapabilityStatus(
       return `${action}은 본문·표 셀·글상자 문단 글자 사이 caret 위치에서만 할 수 있습니다.`
     case 'NOTE_IN_HEADER_FOOTER':
       return `머리말·꼬리말에는 ${action}을 할 수 없습니다(한/글도 머리말·꼬리말에 각주·미주를 넣지 않습니다).`
+    case 'TABLE_CELL_FRAGMENT':
+      return `쪽을 넘어 나뉜 표 셀은 쪽 경계를 넘어 문단을 합칠 수 없습니다(${action}). 글자 입력·삭제와 문단 나눔은 그대로 할 수 있습니다.`
     case 'PARAGRAPH_COMPLEX_RUN':
       return `이 문단의 글자 구조에는 아직 ${action}을 적용할 수 없습니다. 글자 입력·삭제는 그대로 할 수 있습니다.`
     default:

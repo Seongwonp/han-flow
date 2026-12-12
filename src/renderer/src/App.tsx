@@ -241,13 +241,29 @@ export type TableCellEditingMode = 'structure' | 'text'
  *   글자·문단 모양(capability가 ribbon·단축키를 연다)과 문단마다 gate(`cellParagraphStructure`)를 통과한 Enter·경계 병합을
  *   허용한다(2단계 A1~A3). 여러 문단 범위 치환과 병합·분할·셀 모양은 열지 않는다(행·열 추가·삭제는
  *   셀 내용·표 깊이와 상관없이 capability `tableStructure`가 연다, 2단계 C1·C2).
- * 쪽을 넘어 나뉜 셀 조각은 조각 사이 caret·선택 복원을 검증하지 않았으므로 편집하지 않는다.
+ * 쪽을 넘어 나뉜 셀 조각(`splitTop`·`splitBottom`)은 `'text'` 방식이다. 조각마다 문단이 통째로 들어가므로(`splitCellParagraphs`)
+ * 문단 안 입력·Enter는 그대로 하고, 조각 경계를 넘는 문단 병합과 여러 문단 범위·셀 구조 command는 열지 않는다(`fragmentBoundaryGate`).
  */
 export function tableCellEditingMode(cell: ViewerTableCell, measurable = false): TableCellEditingMode | undefined {
-  if (measurable || cell.splitTop || cell.splitBottom) return undefined
+  if (measurable) return undefined
   if (isEditableTableCell(cell)) return 'structure'
   // 안쪽 표·그림이 든 셀 문단의 글자(개체 문단, `objectParagraphTexts`)도 글자 전용 셀로 편집한다.
   return cell.paragraphs.some((paragraph) => isEditableTextParagraph(paragraph, true) || objectParagraphTexts(paragraph)) ? 'text' : undefined
+}
+
+/**
+ * 쪽을 넘어 나뉜 셀 조각의 문단 구조 gate. 앞 조각(`splitBottom`)의 마지막 문단은 다음 문단 병합을, 뒤 조각(`splitTop`)의 첫 문단은
+ * 앞 문단 병합을 `TABLE_CELL_FRAGMENT`로 막는다(이웃 문단이 다른 쪽에 있다). 다른 이유가 이미 있으면 그 이유를 둔다.
+ */
+export function fragmentBoundaryGate(cell: Pick<ViewerTableCell, 'splitTop' | 'splitBottom'>, gate: ParagraphStructureGate | undefined, index: number, count: number): ParagraphStructureGate | undefined {
+  const first = cell.splitTop && index === 0
+  const last = cell.splitBottom && index === count - 1
+  if (!first && !last) return gate
+  return {
+    ...gate,
+    ...(first ? { mergePrevious: gate?.mergePrevious ?? 'TABLE_CELL_FRAGMENT' } : {}),
+    ...(last ? { mergeNext: gate?.mergeNext ?? 'TABLE_CELL_FRAGMENT' } : {})
+  }
 }
 
 export function tableCellRangeScope(tableId: string, cell: ViewerTableCell): string | undefined {
@@ -1835,9 +1851,10 @@ export function TableView({
                 rangeScopeOf: undefined,
                 allowObjectParagraph: true,
                 structureOf: undefined,
-                structureGate: cellStructure?.[paragraphIndex].gate,
-                allowParagraphMergePrevious: Boolean(cellStructure) && paragraphIndex > 0,
-                allowParagraphMergeNext: Boolean(cellStructure) && paragraphIndex < cell.paragraphs.length - 1
+                structureGate: cellStructure ? fragmentBoundaryGate(cell, cellStructure[paragraphIndex].gate, paragraphIndex, cell.paragraphs.length) : undefined,
+                // 셀 조각 경계 문단은 경계에서 Backspace·Delete를 받아 이유(`TABLE_CELL_FRAGMENT`)를 알린다.
+                allowParagraphMergePrevious: Boolean(cellStructure) && (paragraphIndex > 0 || Boolean(cell.splitTop)),
+                allowParagraphMergeNext: Boolean(cellStructure) && (paragraphIndex < cell.paragraphs.length - 1 || Boolean(cell.splitBottom))
               }
             : undefined
       }
