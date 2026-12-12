@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 병합 표 한/글 참고 결과
+
+- `corpus:table-reference` 추가: 병합 모양 4종(공개 fixture 기반)에서 한/글이 행·열 넣기·지우기를 한 결과를 COM으로 저장(66개 중 64개 동작, 2개는 한/글도 거부). 셀 위치는 셀 글로 확인(KeyIndicator out 인자는 PowerShell에서 형식 불일치)
+
 ### 문서
 
 - 2단계 목표 달성(Enter 93.8%, 표 구조 70.4%)과 남은 병합·anchor 없는 표를 다음 작업·인계 문서에 반영

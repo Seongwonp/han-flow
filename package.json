@@ -35,19 +35,40 @@
     "directories": {
       "output": "release"
     },
-    "files": ["out/**/*", "package.json"],
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
     "linux": {
-      "target": ["dir"],
+      "target": [
+        "dir"
+      ],
       "category": "Office",
       "icon": "build/icon.png",
       "executableName": "han-flow",
       "fileAssociations": [
-        { "ext": "hwp", "name": "HWP 문서", "mimeType": "application/x-hwp" },
-        { "ext": "hwpx", "name": "HWPX 문서", "mimeType": "application/hwp+zip" }
+        {
+          "ext": "hwp",
+          "name": "HWP 문서",
+          "mimeType": "application/x-hwp"
+        },
+        {
+          "ext": "hwpx",
+          "name": "HWPX 문서",
+          "mimeType": "application/hwp+zip"
+        }
       ]
     },
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }, "dir"],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        "dir"
+      ],
       "icon": "build/icon.ico",
       "artifactName": "Han-Flow-${version}-win-x64.${ext}",
       "fileAssociations": [
@@ -81,7 +102,9 @@
       "minimumSystemVersion": "13.0",
       "icon": "build/icon.icns",
       "identity": null,
-      "target": ["dir"],
+      "target": [
+        "dir"
+      ],
       "extendInfo": {
         "CFBundleDisplayName": "Han-Flow",
         "CFBundleDocumentTypes": [
@@ -89,25 +112,37 @@
             "CFBundleTypeName": "HWP 문서",
             "CFBundleTypeRole": "Viewer",
             "CFBundleTypeIconFile": "icon.icns",
-            "CFBundleTypeExtensions": ["hwp"],
+            "CFBundleTypeExtensions": [
+              "hwp"
+            ],
             "LSHandlerRank": "Alternate"
           },
           {
             "CFBundleTypeName": "HWPX 문서",
             "CFBundleTypeRole": "Viewer",
             "CFBundleTypeIconFile": "icon.icns",
-            "CFBundleTypeExtensions": ["hwpx"],
+            "CFBundleTypeExtensions": [
+              "hwpx"
+            ],
             "LSHandlerRank": "Alternate",
-            "LSItemContentTypes": ["com.hanflow.hwpx", "com.haansoft.hancomofficeviewer.mac.hwpx"]
+            "LSItemContentTypes": [
+              "com.hanflow.hwpx",
+              "com.haansoft.hancomofficeviewer.mac.hwpx"
+            ]
           }
         ],
         "UTExportedTypeDeclarations": [
           {
             "UTTypeIdentifier": "com.hanflow.hwpx",
             "UTTypeDescription": "HWPX 문서",
-            "UTTypeConformsTo": ["public.data", "public.archive"],
+            "UTTypeConformsTo": [
+              "public.data",
+              "public.archive"
+            ],
             "UTTypeTagSpecification": {
-              "public.filename-extension": ["hwpx"],
+              "public.filename-extension": [
+                "hwpx"
+              ],
               "public.mime-type": "application/hwp+zip"
             }
           }
@@ -160,7 +195,8 @@
     "release:audit": "node scripts/audit_macos_release.mjs",
     "release:audit:win": "node scripts/audit_windows_release.mjs",
     "experiment:verify:mac-arch": "node scripts/verify_macos_architectures.mjs",
-    "release:check": "node scripts/release_check.mjs"
+    "release:check": "node scripts/release_check.mjs",
+    "corpus:table-reference": "node scripts/corpus/hancom_table_reference.mjs"
   },
   "dependencies": {
     "adm-zip": "0.6.0",
@@ -172,11 +208,11 @@
     "unzipper": "0.12.5"
   },
   "devDependencies": {
-    "@electron/asar": "3.4.1",
     "@electron-toolkit/eslint-config-prettier": "^2.0.0",
     "@electron-toolkit/eslint-config-ts": "^1.0.1",
     "@electron-toolkit/tsconfig": "^1.0.1",
     "@electron-toolkit/utils": "^3.0.0",
+    "@electron/asar": "3.4.1",
     "@rhwp/core": "0.9.1",
     "@types/adm-zip": "^0.5.8",
     "@types/jest": "^29.5.11",

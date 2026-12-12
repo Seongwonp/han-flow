@@ -54,9 +54,10 @@ export async function hancomRoundtrip(path, { savePath, pdfPath, timeoutMs = 90_
 /**
  * 한/글 process 하나로 여러 작업을 차례로 한다(파일 접근 확인 창을 처음 한 번만 허용하면 된다). 한 작업이 `perJobTimeoutMs` 안에
  * 결과를 내지 않으면 그 process를 끝내고 그 작업을 TIMEOUT으로 적은 뒤 남은 작업을 새 process로 이어 한다.
+ * `script`를 주면 같은 방식(작업 JSON 파일 → 작업마다 JSON 한 줄)의 다른 PowerShell 스크립트로 돈다.
  * @param {{ input: string, save?: string, pdf?: string }[]} jobs
  */
-export async function hancomBatch(jobs, { perJobTimeoutMs = 180_000 } = {}) {
+export async function hancomBatch(jobs, { perJobTimeoutMs = 180_000, script = BATCH_SCRIPT } = {}) {
   const results = new Array(jobs.length)
   let next = 0
   while (next < jobs.length) {
@@ -67,7 +68,7 @@ export async function hancomBatch(jobs, { perJobTimeoutMs = 180_000 } = {}) {
     const before = await hwpProcessIds()
     const offset = next
     const done = await new Promise((resolvePromise) => {
-      const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BATCH_SCRIPT, '-JobsPath', jobsPath], { windowsHide: true })
+      const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-JobsPath', jobsPath], { windowsHide: true })
       let buffer = ''
       let finished = 0
       let timer
