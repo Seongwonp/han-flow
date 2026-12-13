@@ -1150,7 +1150,8 @@ function sectionOutlineId(root: OrderedXmlNode | undefined): string | undefined 
 
 /**
  * 문단 머리 글자(글머리표·번호)를 문서 순서대로 붙인다. 번호 계수기(`ParagraphNumbering`)는 구역 본문과 그 안 표 칸이 함께 쓴다.
- * 구역마다 따로 해석해야 편집 뒤 바뀐 구역만 다시 해석할 수 있으므로 구역을 넘어서는 잇지 않는다(대부분 문서는 구역 하나).
+ * 구역 해석(`decodeViewerSection`)은 구역마다 계수기를 새로 써서 바뀐 구역만 다시 해석할 수 있게 하고, 구역을 넘어 이어 매기는 것은
+ * 문서를 조립할 때(`continueParagraphNumbering`) 한다.
  */
 function applyParagraphMarkers(
   paragraphs: ViewerParagraph[],
@@ -1167,6 +1168,78 @@ function applyParagraphMarkers(
     } : item)
     return { ...paragraph, marker, content }
   })
+}
+
+/** 구역을 넘어 이어 매긴 번호로 바꾼 구역. 같은 해석 결과·같은 번호면 같은 객체를 돌려준다(화면이 바뀐 구역만 다시 재게). */
+const continuedSections = new WeakMap<ViewerSection, { key: string; section: ViewerSection }>()
+
+/** 미주 목록 block(구역 끝)은 본문 문단이 아니라 번호를 세지 않는다. */
+const isNoteListBlock = (paragraph: ViewerParagraph): boolean => paragraph.content.some((item) => item.type === 'note-list')
+
+/**
+ * 구역 하나의 본문 문단(표 칸 포함) 머리 글자를 `numbering`으로 다시 매긴다. 번호가 그대로인 문단·표는 원래 객체를 쓰고, 하나도 바뀌지
+ * 않으면 구역 객체를 그대로 돌려준다.
+ */
+function renumberSection(
+  section: ViewerSection,
+  paraStyles: Record<string, ViewerParaStyle>,
+  numbering: ParagraphNumbering,
+  outlineId: string | undefined
+): ViewerSection {
+  const markers: string[] = []
+  const visit = (paragraphs: ViewerParagraph[]): ViewerParagraph[] => {
+    let changed = false
+    const next = paragraphs.map((paragraph) => {
+      if (isNoteListBlock(paragraph)) return paragraph
+      const heading = paraStyles[paragraph.paraStyleId]?.heading
+      const marker = heading?.type === 'BULLET' ? heading.bullet : numbering.next(heading, outlineId)
+      markers.push(marker ?? '')
+      let contentChanged = false
+      const content = paragraph.content.map((item) => {
+        if (item.type !== 'table') return item
+        let tableChanged = false
+        const rows = item.rows.map((row) => {
+          let rowChanged = false
+          const cells = row.cells.map((cell) => {
+            const cellParagraphs = visit(cell.paragraphs)
+            if (cellParagraphs === cell.paragraphs) return cell
+            rowChanged = true
+            return { ...cell, paragraphs: cellParagraphs }
+          })
+          if (!rowChanged) return row
+          tableChanged = true
+          return { ...row, cells }
+        })
+        if (!tableChanged) return item
+        contentChanged = true
+        return { ...item, rows }
+      })
+      if (marker === paragraph.marker && !contentChanged) return paragraph
+      changed = true
+      return { ...paragraph, marker, content: contentChanged ? content : paragraph.content }
+    })
+    return changed ? next : paragraphs
+  }
+  const blocks = visit(section.blocks)
+  if (blocks === section.blocks) return section
+  const key = markers.join('\u0000')
+  const cached = continuedSections.get(section)
+  if (cached?.key === key) return cached.section
+  const continued = { ...section, blocks }
+  continuedSections.set(section, { key, section: continued })
+  return continued
+}
+
+/**
+ * 문단 머리 번호를 문서 순서대로 구역을 넘어 이어 매긴다. 한/글은 구역이 바뀌어도 번호 문단을 이어서 센다(2026-12-05 한/글 확인).
+ * 머리말·꼬리말은 구역마다 따로 매긴다(`decodeViewerSection`). 번호가 바뀌지 않은 구역은 해석 결과 객체를 그대로 쓴다.
+ */
+export function continueParagraphNumbering(
+  sections: readonly DecodedViewerSection[],
+  header: ViewerHeaderProjection
+): ViewerSection[] {
+  const numbering = new ParagraphNumbering(header.numberings)
+  return sections.map((decoded) => renumberSection(decoded.section, header.paraStyles, numbering, decoded.outlineId))
 }
 
 /** header.xml에서 읽은 style map과, section 해석이 쓰는 문단 style → 글자 모양 id. */
@@ -1265,6 +1338,8 @@ export function viewerSectionInputs(nodes: OrderedXmlNode[]): ViewerSectionInput
 export interface DecodedViewerSection {
   path: string
   section: ViewerSection
+  /** 구역 개요 번호 정의 id(`hp:secPr outlineShapeIDRef`). 문서 조립 때 번호를 구역 넘어 이어 매기는 데 쓴다. */
+  outlineId?: string
   columnDiagnostics: ViewerDiagnostic[]
   placeholderDiagnostics: ViewerDiagnostic[]
 }
@@ -1327,6 +1402,7 @@ export function decodeViewerSection(
   return {
     path,
     section,
+    ...(outlineId !== undefined ? { outlineId } : {}),
     columnDiagnostics: columns.diagnostics,
     placeholderDiagnostics: objectPlaceholderDiagnostics(section, path)
   }
@@ -1384,7 +1460,7 @@ export function assembleViewerDocument(
     page: geometry.page,
     ...styles,
     resources,
-    sections: sections.map((decoded) => decoded.section),
+    sections: continueParagraphNumbering(sections, header),
     diagnostics: [
       ...sections.flatMap((decoded) => decoded.columnDiagnostics),
       ...sections.flatMap((decoded) => decoded.placeholderDiagnostics)

@@ -30,6 +30,7 @@ S1–S3 push CI Linux·Windows 초록. 대조표는 [기준선 문서](rhwp_base
 - `NO_TEXT_OBJECT` 222: 수식·그림만 든 문단은 caret이 없어 Enter를 못 한다.
 - anchor가 없는 표 12: 머리말·꼬리말 안 표 6(읽기 전용), 글자 없는 표 5(빈 셀 anchor 필요), 원인 미확인 1.
 - 빈 문단에서 Backspace·Delete, 그림·표가 든 문단과의 경계 합치기.
+- ~~문단 번호를 구역 넘어 이어 매기기(한/글 방식)~~ — 2026-12-13 완료(`continueParagraphNumbering`, 증분 projection은 번호가 바뀐 구역도 patch로 보냄).
 
 2단계에서 사람이 한/글로 확인할 것: 안쪽 표·병합·머리글 셀에서 Enter(행이 늘고 복구 안내가 뜨지 않는지), 복잡한 셀·안쪽 표의
 행·열 넣기, 수식·떠 있는 개체가 든 문단을 나눈 뒤 개체 자리, 새로 넣은 빈 문단의 줄 높이.

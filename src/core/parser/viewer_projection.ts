@@ -247,6 +247,10 @@ export class ViewerProjectionCache {
     const document = assembleViewerDocument(state.geometry, header, state.resources, sections.map((section) => section.decoded))
     const projectionId = this.nextProjectionId++
     this.state = { ...state, sourcePackage, header, sections, document, projectionId }
+    // 다시 해석한 section과, 앞 section의 번호 문단 수가 바뀌어 이어 매긴 번호가 달라진 section(`continueParagraphNumbering`)을 보낸다.
+    const patchPositions = document.sections
+      .map((_, position) => position)
+      .filter((position) => dirty.has(position) || document.sections[position] !== state.document.sections[position])
     return {
       projectionId,
       document,
@@ -254,7 +258,7 @@ export class ViewerProjectionCache {
         baseProjectionId: state.projectionId,
         projectionId,
         sectionCount: sections.length,
-        sections: positions.map((position) => ({ index: position, section: sections[position].decoded.section })),
+        sections: patchPositions.map((position) => ({ index: position, section: document.sections[position] })),
         ...styles,
         ...(restyled.length ? { restyledSections: restyled } : {}),
         diagnostics: document.diagnostics
