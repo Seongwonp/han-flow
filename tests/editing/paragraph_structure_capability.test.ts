@@ -294,10 +294,13 @@ describe('표 셀 문단 구조 capability(2단계 A1~A3)', () => {
       candidate.emptyParagraph && candidate.rangeScope.includes('table-cell'))!
     // 빈 문단 Enter는 뒤에 빈 문단을 넣는다(2단계 B).
     expect(editingCapabilities(document, caret(empty.textNodeId)).paragraphStructure).toEqual({ available: true })
-    // 빈 문단은 이웃 문단의 병합을 막고, 수식 문단은 글자로 시작·끝나면 이웃과 합친다.
+    // 이웃 빈 문단은 경계 병합이 지운다(2026-12-14). 수식 문단은 글자로 시작·끝나면 이웃과 합친다.
     expect(context('보통').structureGate).toBeUndefined()
-    expect(context('뒤').structureGate).toEqual({ mergeNext: 'EMPTY_PARAGRAPH' })
-    expect(context('식').structureGate).toEqual({ mergePrevious: 'EMPTY_PARAGRAPH' })
+    expect(context('뒤').structureGate).toBeUndefined()
+    // `식`은 수식 뒤 글자라 문단 맨 앞이 아니다(수식 바로 뒤 Backspace는 병합이 아니다).
+    expect(context('식').structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    expect(attempt(() => planMergeParagraph(source, caret(context('뒤').textNodeId, 1), 'next'))).toBeUndefined()
+    expect(attempt(() => planMergeParagraph(source, caret(context('식').textNodeId), 'previous'))).toBe('이전 문단 병합은 문단 맨 앞에서만 지원합니다.')
     expect(context('끝').structureGate).toBeUndefined()
     // 코어도 같다.
     expect(attempt(() => planSplitParagraph(source, caret(context('앞').textNodeId, 1)))).toBeUndefined()

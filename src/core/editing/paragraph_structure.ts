@@ -139,9 +139,8 @@ export function paragraphStructureViolation<N>(
  * 3. caret `hp:t`가 필드 시작·끝 사이에 있으면(문단 밖에서 시작했거나 문단 밖에서 끝나는 필드 포함) 막는다.
  * 4. caret `hp:t` 뒤에 구역·쪽 정의가 있으면 막는다(그 정의는 자기 문단에 남아야 한다. 보통 첫 run 맨 앞이라 앞 문단에 남는다).
  *
- * 경계 병합(맨 앞 Backspace·맨 끝 Delete)은 양쪽 문단 모두 1을 통과하고 자기 `hp:t`가 하나 이상이며 표가 없을 때만 받는다.
- * 뒤 문단은 구역·쪽 정의를 품지 않아야 하고, caret은 앞에 개체가 없는 첫 `hp:t`(`leadingText`) 맨 앞이나 뒤에 개체가 없는 마지막
- * `hp:t`(`trailingText`) 맨 끝이어야 한다.
+ * 경계 병합(맨 앞 Backspace·맨 끝 Delete)은 {@link paragraphMergeDecision}이 정한다(2026-12-14: 빈 문단 지우기, 표·그림·개체만 든
+ * 문단과 합치기). caret은 문단 맨 앞(앞에 개체가 없는 첫 `hp:t`, 없으면 빈 문단·표/개체 앞 합성 caret)이나 맨 끝이어야 한다.
  */
 export const SPLIT_MOVABLE_OBJECTS: ReadonlySet<string> = new Set([
   'hp:tbl', 'hp:pic', 'hp:equation', 'hp:rect', 'hp:ellipse', 'hp:arc', 'hp:polygon', 'hp:curve', 'hp:line', 'hp:connectLine',
@@ -177,6 +176,10 @@ export interface ParagraphSplitAnalysis<N> {
   leadingText?: N
   /** 뒤에 run 자식 element가 없는 마지막 `hp:t`. */
   trailingText?: N
+  /** run 안에 element가 하나도 없다(빈 문단). */
+  empty: boolean
+  /** 문단 여는 tag에 쪽·단 나누기(`pageBreak`·`columnBreak` = 1)가 걸렸다. */
+  breaks: boolean
 }
 
 const FIELD_BLOCK: ParagraphStructureViolation = {
@@ -219,8 +222,10 @@ function runItemKinds<N>(item: N, access: ParagraphStructureAccess<N>): RunItemK
 
 /** 개체 문단 나눔·병합 규칙(위 설명). 편집 코어·viewer decoder·복구 기록 검사가 같은 함수를 쓴다. */
 export function paragraphSplitAnalysis<N>(paragraph: N, access: ParagraphStructureAccess<N>): ParagraphSplitAnalysis<N> {
-  const result: ParagraphSplitAnalysis<N> = { texts: [], stayLeft: false, table: false }
-  const fail = (): ParagraphSplitAnalysis<N> => ({ violation: SPLIT_OBJECT_BLOCK, texts: [], stayLeft: false, table: false })
+  const breaks = access.attribute?.(paragraph, 'pageBreak') === '1' || access.attribute?.(paragraph, 'columnBreak') === '1'
+  const result: ParagraphSplitAnalysis<N> = { texts: [], stayLeft: false, table: false, empty: false, breaks }
+  const fail = (): ParagraphSplitAnalysis<N> =>
+    ({ violation: SPLIT_OBJECT_BLOCK, texts: [], stayLeft: false, table: false, empty: false, breaks })
   // 문서 순서 run 자식: text(`hp:t` node) 또는 control 종류.
   const sequence: Array<{ kind: RunItemKind; node: N }> = []
   for (const item of access.children(paragraph)) {
@@ -265,6 +270,7 @@ export function paragraphSplitAnalysis<N>(paragraph: N, access: ParagraphStructu
     if (sequence[index].kind === 'stay-left') stayLeftAfter = true
   }
   result.stayLeft = stayLeftAfter
+  result.empty = sequence.length === 0
   sequence.forEach((entry, index) => {
     if (entry.kind !== 'text') return
     const inField = depthBefore[index] !== 0 || minimumAfter[index] < depthBefore[index]
@@ -276,9 +282,107 @@ export function paragraphSplitAnalysis<N>(paragraph: N, access: ParagraphStructu
   return result
 }
 
-/** 경계 병합에서 이 문단이 `side` 쪽(앞 문단 `first`·뒤 문단 `second`)이 될 수 있는지(개체 문단 규칙). */
-export function paragraphMergeSideAllowed<N>(analysis: ParagraphSplitAnalysis<N>, side: 'first' | 'second'): boolean {
-  return !analysis.violation && !analysis.table && analysis.texts.length > 0 && (side === 'first' || !analysis.stayLeft)
+/**
+ * 경계 병합(맨 앞 Backspace·맨 끝 Delete)에서 문단 하나의 모양(2단계, 2026-12-14). 편집 코어(source tree)와 capability(viewer 문단)가
+ * 각자 채워 {@link paragraphMergeDecision}에 넘긴다.
+ */
+export interface ParagraphMergeSide {
+  /** 구조 규칙이나 개체 문단 규칙을 통과했다. 아니면 `violation`이 이유다. */
+  ok: boolean
+  violation?: ParagraphStructureViolation
+  /** run 안에 아무것도 없는 빈 문단(쪽·단 나누기 없음). 병합 대신 이 문단을 통째로 지운다. */
+  removable: boolean
+  /** 구역·쪽 정의를 품었다(앞 문단과 합칠 수 없다). */
+  stayLeft: boolean
+  /** 표를 품었다. */
+  table: boolean
+  /** 문단 첫 run 항목이 `hp:t`다. */
+  startText: boolean
+  /** 문단 마지막 run 항목이 `hp:t`다. */
+  endText: boolean
+  /** 문단 맨 앞 caret(글자·빈 문단·표/개체 앞 합성 caret)이 있다. */
+  startCaret: boolean
+  /** 문단 맨 끝 caret(글자·빈 문단·표/개체 뒤 합성 caret)이 있다. */
+  endCaret: boolean
+  /** 편집 command가 이 문단을 가리킬 anchor가 있다. */
+  locator: boolean
+}
+
+/**
+ * 경계 병합 결과 종류.
+ * - `remove-first`·`remove-second`: 빈 문단 하나를 지우고 다른 문단은 byte 그대로 둔다(한/글처럼 이웃 문단 모양을 바꾸지 않는다).
+ * - `join`: 뒤 문단 run을 원문 그대로 앞 문단 끝에 옮긴다(앞 문단의 여는 tag·문단 모양을 쓴다). 개체는 쪼개거나 고치지 않는다.
+ */
+export type ParagraphMergeDecision =
+  | { kind: 'remove-first' | 'remove-second' | 'join' }
+  | { kind: 'blocked'; block: ParagraphStructureViolation }
+
+const objectBlock = (message: string): { kind: 'blocked'; block: ParagraphStructureViolation } =>
+  ({ kind: 'blocked', block: { block: 'PARAGRAPH_HAS_OBJECT', message } })
+
+/**
+ * 이웃한 두 문단(`first` 앞·`second` 뒤)의 경계 병합 결정. `direction`은 caret이 있는 쪽이다(`previous`: 뒤 문단 맨 앞 Backspace,
+ * `next`: 앞 문단 맨 끝 Delete). 편집 코어와 capability가 같은 함수를 쓴다.
+ *
+ * 1. caret이 있는 문단이 빈 문단이면 그 문단을 지운다. caret은 이웃 문단 끝(Backspace)·맨 앞(Delete)으로 가므로 그 caret이 있어야 한다.
+ * 2. 이웃 문단이 빈 문단이면 그 문단을 지운다(caret은 그대로).
+ * 3. 아니면 합친다. 두 문단 모두 규칙을 통과하고, 뒤 문단에 구역·쪽 정의가 없고, 표가 양쪽에 다 있지 않고(한 문단에 표 둘을 만들지
+ *    않는다), 경계 한쪽은 글자여야 한다(개체끼리 맞닿으면 합친 뒤 caret을 둘 자리가 없다).
+ * 어느 경우든 앞 문단을 가리킬 anchor가 있어야 한다(command가 앞 문단부터 두 문단을 바꾼다).
+ */
+export function paragraphMergeDecision(
+  first: ParagraphMergeSide,
+  second: ParagraphMergeSide,
+  direction: 'previous' | 'next'
+): ParagraphMergeDecision {
+  // caret이 있는 문단부터 규칙을 통과해야 한다(빈 문단은 통과한다).
+  const caretSide = direction === 'previous' ? second : first
+  if (!caretSide.ok) return { kind: 'blocked', block: caretSide.violation ?? SPLIT_OBJECT_BLOCK }
+  // command는 앞 문단부터 두 문단을 바꾸므로 앞 문단을 가리킬 anchor가 있어야 한다.
+  if (!first.locator) return objectBlock('앞 문단을 가리킬 자리가 없어 합칠 수 없습니다.')
+  if (direction === 'previous' ? second.removable : first.removable) {
+    if (direction === 'previous' ? !first.endCaret : !second.startCaret) {
+      return objectBlock(direction === 'previous'
+        ? '앞 문단 끝에 caret을 둘 자리가 없어 빈 문단을 지울 수 없습니다.'
+        : '뒤 문단 앞에 caret을 둘 자리가 없어 빈 문단을 지울 수 없습니다.')
+    }
+    return { kind: direction === 'previous' ? 'remove-second' : 'remove-first' }
+  }
+  if (direction === 'previous' ? first.removable : second.removable) {
+    return { kind: direction === 'previous' ? 'remove-first' : 'remove-second' }
+  }
+  if (!first.ok) return { kind: 'blocked', block: first.violation ?? SPLIT_OBJECT_BLOCK }
+  if (!second.ok) return { kind: 'blocked', block: second.violation ?? SPLIT_OBJECT_BLOCK }
+  if (second.stayLeft) return objectBlock('구역·쪽 설정이 든 문단은 앞 문단과 합칠 수 없습니다.')
+  if (first.table && second.table) return objectBlock('표가 든 두 문단은 아직 합치지 않습니다.')
+  if (!first.endText && !second.startText) return objectBlock('개체끼리 맞닿는 두 문단은 아직 합치지 않습니다.')
+  return { kind: 'join' }
+}
+
+/** 빈 문단(쪽·단 나누기가 걸린 것)을 지우지 않는 이유. */
+const BREAK_EMPTY_BLOCK: ParagraphStructureViolation = {
+  block: 'PARAGRAPH_HAS_OBJECT',
+  message: '쪽·단 나누기가 걸린 빈 문단은 아직 지우거나 합치지 않습니다.'
+}
+
+/** 개체 문단 규칙 분석에서 경계 병합 모양의 구조 부분(caret·locator 유무는 호출하는 쪽이 채운다). */
+export function paragraphMergeShape<N>(
+  analysis: ParagraphSplitAnalysis<N>
+): Pick<ParagraphMergeSide, 'ok' | 'violation' | 'removable' | 'stayLeft' | 'table' | 'startText' | 'endText'> {
+  if (analysis.violation) {
+    return { ok: false, violation: analysis.violation, removable: false, stayLeft: false, table: false, startText: false, endText: false }
+  }
+  if (analysis.empty && analysis.breaks) {
+    return { ok: false, violation: BREAK_EMPTY_BLOCK, removable: false, stayLeft: false, table: false, startText: false, endText: false }
+  }
+  return {
+    ok: true,
+    removable: analysis.empty,
+    stayLeft: analysis.stayLeft,
+    table: analysis.table,
+    startText: analysis.leadingText !== undefined,
+    endText: analysis.trailingText !== undefined
+  }
 }
 
 /** 글자만 든 subList(글상자 글·메모 본문)가 가질 수 있는 element. viewer decoder와 편집 코어가 같은 규칙을 쓴다. */

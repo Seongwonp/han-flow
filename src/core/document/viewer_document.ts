@@ -161,10 +161,18 @@ export interface ViewerParagraph {
 export interface ViewerParagraphStructureSplit {
   /** Enter 분할을 받는 anchor id(`#hp:t:N`, `#hp:p:N:empty`, `#hp:p:N:table-before|after`, `#hp:p:N:object-before|after`). */
   texts: readonly string[]
-  /** 경계 병합의 앞 문단이 될 수 있다. */
+  /** 경계 병합의 앞 문단이 될 수 있다(개체 문단 규칙 통과). */
   mergeFirst: boolean
-  /** 경계 병합의 뒤 문단이 될 수 있다. */
+  /** 경계 병합의 뒤 문단이 될 수 있다(규칙 통과, 구역·쪽 정의 없음). */
   mergeSecond: boolean
+  /** run 안에 아무것도 없는 빈 문단(쪽·단 나누기 없음). 경계 병합이 이 문단을 지운다(`paragraphMergeDecision`). */
+  removable?: boolean
+  /** 표를 품었다(표가 든 두 문단은 합치지 않는다). */
+  table?: boolean
+  /** 문단 맨 앞 caret anchor(`leadingText`, 없으면 빈 문단·표/개체 앞 합성 caret). 맨 앞 Backspace 병합 자리. */
+  startCaret?: string
+  /** 문단 맨 끝 caret anchor(`trailingText`, 없으면 빈 문단·표/개체 뒤 합성 caret). 맨 끝 Delete 병합 자리. */
+  endCaret?: string
   /** 앞에 개체가 없는 첫 `hp:t` anchor(맨 앞 Backspace 병합 자리). */
   leadingText?: string
   /** 뒤에 개체가 없는 마지막 `hp:t` anchor(맨 끝 Delete 병합 자리). */

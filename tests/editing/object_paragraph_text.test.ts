@@ -77,9 +77,9 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
   test('capability는 개체 문단 글자를 열고 개체를 사이에 둔 글자는 범위 scope를 나눈다', () => {
     const lead = byText(T.imageLead)
     const tail = byText(T.imageTail)
-    // Enter는 caret마다 열고(2단계 B) 그림 문단의 경계 병합은 막는다.
+    // Enter는 caret마다 열고(2단계 B), 경계 병합은 문단 맨 앞·맨 끝 글자에서만 이웃 문단과 한다(2026-12-14).
     expect(lead).toMatchObject({ structure: 'TOP_LEVEL_TEXT', objectParagraph: true })
-    expect(lead.structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT', mergeNext: 'PARAGRAPH_HAS_OBJECT' })
+    expect(lead.structureGate).toEqual({ mergeNext: 'PARAGRAPH_HAS_OBJECT' })
     expect(lead.tableParagraph).toBeUndefined()
     expect(lead.rangeScope).toBe(`${sectionPath}:object-paragraph:${block(1).id}:0`)
     expect(tail.rangeScope).toBe(`${sectionPath}:object-paragraph:${block(1).id}:1`)
@@ -90,7 +90,7 @@ describe('표·그림이 든 문단의 글자 편집(S1)', () => {
     expect(byText(T.runFirst).rangeScope).toBe(byText(T.runSecond).rangeScope)
     // 표와 그림이 함께 든 문단(표 앞·뒤 caret 규칙 밖)도 연다. 표가 들었으므로 표 문단 규칙이다.
     expect(byText(T.mixedLead)).toMatchObject({ tableParagraph: true })
-    expect(byText(T.mixedLead).structureGate).toEqual({ mergePrevious: 'TABLE_PARAGRAPH', mergeNext: 'TABLE_PARAGRAPH' })
+    expect(byText(T.mixedLead).structureGate).toEqual({ mergeNext: 'TABLE_PARAGRAPH' })
     expect(byText(T.mixedLead).rangeScope).not.toBe(byText(T.mixedTail).rangeScope)
     expect(byText(T.outerCell).structure).toBe('TABLE_CELL_TEXT')
     // 셀 문단에 든 안쪽 표·그림 옆 글자

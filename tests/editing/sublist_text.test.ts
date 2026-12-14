@@ -205,6 +205,7 @@ describe('머리말·꼬리말 글자 편집', () => {
     expect(capability.paragraphStructure).toEqual({ available: true })
     // 그림이 든 꼬리말 첫 문단 뒤의 목록 첫 항목은 앞 문단과 병합할 수 없다.
     expect(contexts[2].structureGate).toEqual({ mergePrevious: 'PARAGRAPH_HAS_OBJECT' })
+    expect(() => planMergeParagraph(source, caret(contexts[2].textNodeId, 0), 'previous')).toThrow('각주·머리말·꼬리말·글상자의 그림·표 문단은 합치지 않습니다.')
 
     const tableHeader = withSection(directory, 'header-table', (xml) => xml.replace(
       `<hp:t>${EDIT_SCOPE_TEXTS.header}</hp:t>`,

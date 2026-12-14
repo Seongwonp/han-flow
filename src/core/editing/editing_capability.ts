@@ -8,7 +8,7 @@ import {
   ViewerText
 } from '../document/viewer_document'
 import { isEmptyParagraphAnchorId, isTableCaretAnchorId, parseBesideCaretAnchorId } from './empty_paragraph_anchor'
-import type { ParagraphStructureBlock } from './paragraph_structure'
+import { paragraphMergeDecision, type ParagraphMergeSide, type ParagraphStructureBlock } from './paragraph_structure'
 import { EditorSelection } from './selection'
 import { isSurrogateBoundarySafe } from './xml_scan'
 
@@ -88,7 +88,7 @@ export interface EditingAnchorContext {
   emptyParagraph?: boolean
   /** 표가 든 문단(본문의 `table_caret.ts` 문단, 안쪽 표가 든 표 셀 문단 포함)의 글자 anchor이면 true. */
   tableParagraph?: boolean
-  /** 표 없이 그림이 든 문단의 글자 anchor이면 true(글자 입력·삭제·글자·문단 모양·Enter, 경계 병합·각주는 막는다). */
+  /** 표 없이 그림이 든 문단의 글자 anchor이면 true(글자 입력·삭제·글자·문단 모양·Enter, 문단 맨 앞·끝 경계 병합. 각주는 막는다). */
   objectParagraph?: boolean
   /** 쪽 아래 각주 본문 문단이면 그 각주 경로(`${sectionPath}#hp:footNote:K`). 각주 지우기 대상이다. */
   footnotePath?: string
@@ -158,8 +158,9 @@ function editableTexts(paragraph: ViewerParagraph): ViewerText[] | undefined {
  * 이상과 source anchor가 있는 글자(표 앞·뒤 합성 caret 포함)뿐이어야 한다. 아니면 undefined.
  *
  * 개체 자체는 입력 칸이 아니고 바이트 그대로 남는다. 글자 run마다 입력 칸을 두고(여러 run 문단과 같은 방식), 개체를 사이에 둔
- * 글자끼리는 범위 scope를 나눠(`objectParagraphRangeScopes`) caret·범위가 개체 안이나 개체를 넘어가지 않게 한다. 경계 병합은 막고
- * (표가 들면 `TABLE_PARAGRAPH`, 그림만 들면 `PARAGRAPH_HAS_OBJECT`), Enter는 caret마다 `anchorStructureGate`가 연다(2단계 B).
+ * 글자끼리는 범위 scope를 나눠(`objectParagraphRangeScopes`) caret·범위가 개체 안이나 개체를 넘어가지 않게 한다. Enter와 경계 병합은
+ * caret마다 `anchorStructureGate`가 연다(2단계 B, 병합은 2026-12-14부터 문단 맨 앞·맨 끝 caret). 막힌 이유는 표가 들면 `TABLE_PARAGRAPH`,
+ * 그림만 들면 `PARAGRAPH_HAS_OBJECT`다.
  */
 export function objectParagraphTexts(paragraph: ViewerParagraph): ViewerText[] | undefined {
   let objects = 0
@@ -204,10 +205,18 @@ export function objectParagraphRangeScopes(sectionPath: string, paragraph: Viewe
   return scopes
 }
 
-/** 개체 문단의 문단 구조 gate(문단 단위로는 나눔·병합을 모두 막고, Enter는 anchor마다 `anchorStructureGate`가 다시 연다). */
-export function objectParagraphGate(paragraph: ViewerParagraph): ParagraphStructureGate {
+/**
+ * 개체 문단의 문단 구조 gate. 문단 단위로는 나눔을 막고(Enter는 anchor마다 `anchorStructureGate`가 다시 연다), 경계 병합은 이웃 문단과의
+ * gate(`sibling`, `siblingStructure`)를 따른다(2026-12-14). `sibling`이 없으면 병합도 막는다.
+ */
+export function objectParagraphGate(paragraph: ViewerParagraph, sibling?: ParagraphStructureGate): ParagraphStructureGate {
   const reason: EditingCapabilityReason = objectParagraphHasTable(paragraph) ? 'TABLE_PARAGRAPH' : 'PARAGRAPH_HAS_OBJECT'
-  return { split: reason, mergePrevious: reason, mergeNext: reason }
+  if (!sibling) return { split: reason, mergePrevious: reason, mergeNext: reason }
+  return {
+    split: reason,
+    ...(sibling.mergePrevious ? { mergePrevious: sibling.mergePrevious } : {}),
+    ...(sibling.mergeNext ? { mergeNext: sibling.mergeNext } : {})
+  }
 }
 
 /** 표 셀 문단 anchor에 붙이는 셀 단위 값. */
@@ -223,10 +232,11 @@ function objectParagraphContexts(
   texts: readonly ViewerText[],
   sectionPath: string,
   structure: EditingStructure,
-  cell?: CellContextFlags
+  cell: CellContextFlags | undefined,
+  sibling: ParagraphStructureGate
 ): EditingAnchorContext[] {
   const scopes = objectParagraphRangeScopes(sectionPath, paragraph)
-  const gate = objectParagraphGate(paragraph)
+  const gate = objectParagraphGate(paragraph, sibling)
   const table = objectParagraphHasTable(paragraph)
   return texts.flatMap((text, index) =>
     paragraphContexts(paragraph, [text], structure, scopes[index], cell, gate).map((context) => ({
@@ -264,7 +274,8 @@ function sublistStructure(
 ): ParagraphStructureEntry[] {
   const scope = (paragraph: ViewerParagraph) => sublistParagraphRangeScope(sectionPath, structure, paragraph.id)
   if (structure === 'MEMO_TEXT') return paragraphs.map((paragraph) => ({ rangeScope: scope(paragraph), gate: MEMO_STRUCTURE_GATE }))
-  return siblingStructure(paragraphs, paragraphs.map(editableTexts), sectionPath, scope)
+  // subList의 개체 문단은 읽기 전용이라(글자 anchor context를 열지 않는다) 경계 병합에서도 막는다.
+  return siblingStructure(paragraphs, paragraphs.map(editableTexts), sectionPath, scope, true)
     .map((entry, index) => ({ rangeScope: scope(paragraphs[index]), gate: entry.gate }))
 }
 
@@ -373,8 +384,9 @@ function paragraphContexts(
 
 /**
  * 문단 gate를 anchor 하나의 gate로 좁힌다(2단계 B). 구조 규칙을 통과하지 못한 문단(`gate.split`이 있다)이라도 decoder가 정한
- * `structureSplit`(편집 코어와 같은 `paragraphSplitAnalysis`)에 든 anchor는 Enter 분할을 연다. 경계 병합은 문단끼리 열렸어도 앞에 개체가
- * 없는 첫 `hp:t`(`leadingText`)에서만 앞 문단과, 뒤에 개체가 없는 마지막 `hp:t`(`trailingText`)에서만 뒤 문단과 합친다.
+ * `structureSplit`(편집 코어와 같은 `paragraphSplitAnalysis`)에 든 anchor는 Enter 분할을 연다. 경계 병합은 문단끼리 열렸어도 문단 맨 앞
+ * caret(`startCaret`: 앞에 개체가 없는 첫 `hp:t`, 없으면 빈 문단·표/개체 앞 합성 caret)에서만 앞 문단과, 맨 끝 caret(`endCaret`)에서만
+ * 뒤 문단과 합친다.
  * capability(`paragraphContexts`)와 renderer(문단 입력 surface마다)가 같은 함수를 쓴다.
  */
 const OPENABLE_STRUCTURE_BLOCKS: ReadonlySet<EditingCapabilityReason> = new Set<EditingCapabilityReason>([
@@ -392,8 +404,8 @@ export function anchorStructureGate(
   if (!split || !own || !OPENABLE_STRUCTURE_BLOCKS.has(own)) return gate
   const result: ParagraphStructureGate = {}
   if (!split.texts.includes(textNodeId)) result.split = own
-  const previous = gate.mergePrevious ?? (split.leadingText === textNodeId ? undefined : own)
-  const next = gate.mergeNext ?? (split.trailingText === textNodeId ? undefined : own)
+  const previous = gate.mergePrevious ?? (split.startCaret === textNodeId ? undefined : own)
+  const next = gate.mergeNext ?? (split.endCaret === textNodeId ? undefined : own)
   if (previous) result.mergePrevious = previous
   if (next) result.mergeNext = next
   return result
@@ -414,6 +426,43 @@ function ownStructureBlock(
 }
 
 /**
+ * viewer 문단의 경계 병합 모양(편집 코어 `sourceMergeSide`와 같은 값). 구조 규칙을 통과한 문단은 글자 anchor 첫·마지막이 맨 앞·맨 끝
+ * caret이고, 아니면 decoder가 채운 `structureSplit`(개체 문단 규칙)을 쓴다.
+ */
+function viewerMergeSide(
+  paragraph: ViewerParagraph,
+  texts: readonly ViewerText[] | undefined,
+  block: EditingCapabilityReason | undefined,
+  textOnly: boolean
+): ParagraphMergeSide {
+  const locator = paragraph.content.some((item) => item.type === 'text' && Boolean(item.sourceAnchor))
+  const blocked = (reason: EditingCapabilityReason | undefined): ParagraphMergeSide => ({
+    ok: false,
+    violation: { block: reason === 'PARAGRAPH_COMPLEX_RUN' ? 'PARAGRAPH_COMPLEX_RUN' : 'PARAGRAPH_HAS_OBJECT', message: '' },
+    removable: false, stayLeft: false, table: false, startText: false, endText: false, startCaret: false, endCaret: false, locator
+  })
+  if (textOnly && !texts) return blocked(block ?? 'PARAGRAPH_HAS_OBJECT')
+  if (!paragraph.structureBlock) {
+    return texts
+      ? { ok: true, removable: false, stayLeft: false, table: false, startText: true, endText: true, startCaret: true, endCaret: true, locator }
+      : blocked(block ?? 'PARAGRAPH_HAS_OBJECT')
+  }
+  const split = paragraph.structureSplit
+  if (!split || !split.mergeFirst) return blocked(block ?? paragraph.structureBlock)
+  return {
+    ok: true,
+    removable: split.removable === true,
+    stayLeft: !split.mergeSecond,
+    table: split.table === true,
+    startText: split.leadingText !== undefined,
+    endText: split.trailingText !== undefined,
+    startCaret: split.startCaret !== undefined,
+    endCaret: split.endCaret !== undefined,
+    locator
+  }
+}
+
+/**
  * 같은 부모(구역 본문 또는 표 셀) 안 문단 목록의 문단 구조 gate와 여러 문단 범위 scope.
  * 문단 구조 command를 받을 수 없는 문단(개체가 든 문단·빈 문단·표나 그림만 든 문단)은 여러 문단 범위를 끊는다:
  * 그 문단은 문단 하나 scope를 쓰고, 그 뒤의 문단은 새 구간 scope(`${baseScope}:${구간 번호}`, 첫 구간은 `baseScope`)를 쓴다.
@@ -422,24 +471,30 @@ function siblingStructure(
   paragraphs: readonly ViewerParagraph[],
   paragraphTexts: ReadonlyArray<readonly ViewerText[] | undefined>,
   baseScope: string,
-  ownScope: (paragraph: ViewerParagraph) => string
+  ownScope: (paragraph: ViewerParagraph) => string,
+  textOnly = false
 ): { rangeScope: string; gate: ParagraphStructureGate }[] {
   const blocks = paragraphs.map((paragraph, index) => ownStructureBlock(paragraph, paragraphTexts[index]))
-  // 경계 병합에서 문단이 `side` 쪽이 될 수 없는 이유. 구조 규칙을 통과하지 못한 문단도 글자 anchor만으로 된 문단(그림·표 없음)이고
-  // 개체 문단 병합 조건(`structureSplit`)을 만족하면 받는다(2단계 B).
-  const mergeBlock = (index: number, side: 'first' | 'second'): EditingCapabilityReason | undefined => {
-    const block = blocks[index]
-    const split = paragraphs[index].structureSplit
-    if (!block || !paragraphTexts[index] || isEmptyParagraphTexts(paragraphTexts[index]) || !split) return block
-    return (side === 'first' ? split.mergeFirst : split.mergeSecond) ? undefined : block
+  // 경계 병합은 편집 코어와 같은 결정(`paragraphMergeDecision`, 2026-12-14): 빈 문단 지우기, 표·그림·개체가 든 문단과 합치기.
+  const sides = paragraphs.map((paragraph, index) => viewerMergeSide(paragraph, paragraphTexts[index], blocks[index], textOnly))
+  const mergeReason = (firstIndex: number, direction: 'previous' | 'next'): EditingCapabilityReason | undefined => {
+    const first = sides[firstIndex]
+    const second = sides[firstIndex + 1]
+    const decision = paragraphMergeDecision(first, second, direction)
+    if (decision.kind !== 'blocked') return undefined
+    const caretIndex = direction === 'previous' ? firstIndex + 1 : firstIndex
+    const neighborIndex = direction === 'previous' ? firstIndex : firstIndex + 1
+    if (!sides[caretIndex].ok) return blocks[caretIndex] ?? decision.block.block
+    if (!sides[neighborIndex].ok && !sides[neighborIndex].removable) return blocks[neighborIndex] ?? decision.block.block
+    return first.table && second.table ? 'TABLE_PARAGRAPH' : decision.block.block
   }
   let segment = 0
   let previousBlocked = false
   return paragraphs.map((paragraph, index) => {
     const block = blocks[index]
     const gate: ParagraphStructureGate = block ? { split: block } : {}
-    const mergePrevious = index > 0 ? mergeBlock(index, 'second') ?? mergeBlock(index - 1, 'first') : block
-    const mergeNext = index < paragraphs.length - 1 ? mergeBlock(index, 'first') ?? mergeBlock(index + 1, 'second') : block
+    const mergePrevious = index > 0 ? mergeReason(index - 1, 'previous') : block
+    const mergeNext = index < paragraphs.length - 1 ? mergeReason(index, 'next') : block
     if (mergePrevious) gate.mergePrevious = mergePrevious
     if (mergeNext) gate.mergeNext = mergeNext
     if (block) {
@@ -585,10 +640,10 @@ function tableContexts(table: ViewerTable, sectionPath: string, nested = false):
       const texts = paragraphTexts[index]
       const inner = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath, true) : [])
       if (!texts) {
-        // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 셀 구조 편집이 안 되는 셀(`cellStructureEditable` false)이고 문단 나눔·병합도 막는다.
+        // 안쪽 표·그림이 든 셀 문단의 글자(S1). 이런 셀은 셀 구조 편집이 안 되는 셀(`cellStructureEditable` false)이다. Enter·경계 병합은 anchor마다 gate로 정한다.
         const objectTexts = objectParagraphTexts(paragraph)
         const own = objectTexts
-          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable, tableStructureEditable })
+          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TABLE_CELL_TEXT', { cellStyleId: cell.borderFillId, cellStructureEditable, tableStructureEditable }, structure[index].gate)
           : []
         return [...own, ...inner]
       }
@@ -741,7 +796,7 @@ function sectionAnchorContexts(section: ViewerSection): readonly EditingAnchorCo
       const topLevel = texts
         ? paragraphContexts(paragraph, texts, 'TOP_LEVEL_TEXT', structure[index].rangeScope, undefined, structure[index].gate)
         : objectTexts
-          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TOP_LEVEL_TEXT')
+          ? objectParagraphContexts(paragraph, objectTexts, sectionPath, 'TOP_LEVEL_TEXT', undefined, structure[index].gate)
           : []
       const tables = paragraph.content.flatMap((item) => item.type === 'table' ? tableContexts(item, sectionPath) : [])
       return [...topLevel, ...tables]

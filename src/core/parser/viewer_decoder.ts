@@ -21,7 +21,7 @@ import {
   besideCaretAnchorId,
   emptyParagraphAnchorId
 } from '../editing/empty_paragraph_anchor'
-import { isPlainSubList, paragraphMergeSideAllowed, paragraphSplitAnalysis, ParagraphStructureAccess, paragraphStructureViolation } from '../editing/paragraph_structure'
+import { isPlainSubList, paragraphMergeShape, paragraphSplitAnalysis, ParagraphStructureAccess, paragraphStructureViolation } from '../editing/paragraph_structure'
 import { besideCaretTarget, TableCaretAccess, TableCaretTarget } from '../editing/table_caret'
 import { HwpxPackageIndex, HwpxReadablePackage } from './package_reader'
 import { ImageResourceBudget } from './resource_budget'
@@ -691,15 +691,28 @@ function decodeStructureSplit(
   if (empty) texts.push(emptyParagraphAnchorId(sectionPath, ordinal))
   if (tableCaret?.before && !analysis.stayLeft) texts.push(besideCaretAnchorId(sectionPath, ordinal, 'before', tableCaret.kind))
   if (tableCaret?.after) texts.push(besideCaretAnchorId(sectionPath, ordinal, 'after', tableCaret.kind))
-  const mergeFirst = paragraphMergeSideAllowed(analysis, 'first')
-  const mergeSecond = paragraphMergeSideAllowed(analysis, 'second')
-  if (!texts.length && !mergeFirst && !mergeSecond) return undefined
+  // 경계 병합 모양(편집 코어 `sourceMergeSide`와 같은 `paragraphMergeShape`). 맨 앞·맨 끝 caret은 개체 없는 첫·마지막 글자, 없으면
+  // 빈 문단·표/개체 앞뒤 합성 caret이다(2026-12-14).
+  const shape = paragraphMergeShape(analysis)
+  const leadingText = analysis.leadingText ? textId(analysis.leadingText) : undefined
+  const trailingText = analysis.trailingText ? textId(analysis.trailingText) : undefined
+  const edge = (side: 'before' | 'after'): string | undefined => {
+    if (!shape.ok) return undefined
+    if (empty) return emptyParagraphAnchorId(sectionPath, ordinal)
+    return tableCaret?.[side] ? besideCaretAnchorId(sectionPath, ordinal, side, tableCaret.kind) : undefined
+  }
+  const startCaret = shape.ok ? leadingText ?? edge('before') : undefined
+  const endCaret = shape.ok ? trailingText ?? edge('after') : undefined
   return {
     texts,
-    mergeFirst,
-    mergeSecond,
-    ...(analysis.leadingText ? { leadingText: textId(analysis.leadingText) } : {}),
-    ...(analysis.trailingText ? { trailingText: textId(analysis.trailingText) } : {})
+    mergeFirst: shape.ok,
+    mergeSecond: shape.ok && !shape.stayLeft,
+    ...(shape.removable ? { removable: true } : {}),
+    ...(shape.table ? { table: true } : {}),
+    ...(leadingText ? { leadingText } : {}),
+    ...(trailingText ? { trailingText } : {}),
+    ...(startCaret ? { startCaret } : {}),
+    ...(endCaret ? { endCaret } : {})
   }
 }
 

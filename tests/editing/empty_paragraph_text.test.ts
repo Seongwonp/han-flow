@@ -160,9 +160,9 @@ describe('글자 칸이 없는 빈 문단·셀 입력', () => {
     expect(capability.text).toEqual({ available: true })
     expect(capability.paragraphStyle).toEqual({ available: true })
     expect(capability.characterStyle).toEqual({ available: false, reason: 'EMPTY_PARAGRAPH' })
-    // 빈 문단 Enter는 뒤에 빈 문단을 넣는다(2단계 B). 이웃 문단과의 경계 병합은 계속 막는다.
+    // 빈 문단 Enter는 뒤에 빈 문단을 넣는다(2단계 B). Backspace·Delete는 빈 문단을 지운다(2026-12-14).
     expect(capability.paragraphStructure).toEqual({ available: true })
-    expect(capability.focus?.structureGate).toEqual({ mergePrevious: 'EMPTY_PARAGRAPH', mergeNext: 'EMPTY_PARAGRAPH' })
+    expect(capability.focus?.structureGate).toBeUndefined()
     expect(capability.focus?.rangeScope).toBe(`${sectionPath}:empty-paragraph:${target.paragraphId}`)
 
     const history = new HwpxEditHistory(source)

@@ -18,10 +18,13 @@ import { buildLossReport } from './xml_scan'
 import {
   isNoteNumberControl,
   isPlainSubList,
-  paragraphMergeSideAllowed,
+  paragraphMergeDecision,
+  paragraphMergeShape,
+  ParagraphMergeSide,
   paragraphSplitAnalysis,
   ParagraphStructureAccess,
-  paragraphStructureViolation
+  paragraphStructureViolation,
+  SPLIT_MOVABLE_OBJECTS
 } from './paragraph_structure'
 import {
   besideCaretAnchorId,
@@ -219,31 +222,10 @@ function assertSplittableParagraph(context: ParagraphContext): SourceElement[] {
   return paragraphRuns(paragraph)
 }
 
-/**
- * 경계 병합의 한쪽 문단(`first` 앞·`second` 뒤)으로 받는지 확인하고 run 목록을 돌려준다. 구조 규칙을 통과하거나 개체 문단 병합
- * 조건({@link paragraphMergeSideAllowed})을 만족해야 한다.
- */
-function assertMergeSide(tree: SourceTree, paragraph: SourceElement, side: 'first' | 'second'): SourceElement[] {
-  const access = sourceParagraphStructureAccess(tree)
-  const violation = paragraphStructureViolation<SourceNode>(paragraph, access, { numberRun: isNoteNumberParagraph(paragraph) })
-  if (!violation) return paragraphRuns(paragraph)
-  if (!paragraphMergeSideAllowed(paragraphSplitAnalysis<SourceNode>(paragraph, access), side)) {
-    throw new HwpxEditConflictError(violation.message)
-  }
-  return paragraphRuns(paragraph)
-}
-
 /** 문단 run 직속 `hp:t`(문서 순서). 개체 안의 `hp:t`(글상자 글·표 셀 등)는 빼고 센다. */
 function ownTextNodes(paragraph: SourceElement): SourceElement[] {
   return paragraphRuns(paragraph).flatMap((run) => run.children.filter(
     (child): child is SourceElement => child.kind === 'element' && child.name === 'hp:t'
-  ))
-}
-
-/** 문단 run 직속 자식 element(문서 순서). */
-function ownRunItems(paragraph: SourceElement): SourceElement[] {
-  return paragraphRuns(paragraph).flatMap((run) => run.children.filter(
-    (child): child is SourceElement => child.kind === 'element'
   ))
 }
 
@@ -481,6 +463,126 @@ function planSyntheticSplit(sourcePackage: HwpxSourcePackage, sectionPath: strin
   }
 }
 
+/** 편집 코어가 채운 경계 병합 모양({@link ParagraphMergeSide})과 caret·locator anchor. */
+interface SourceMergeSide extends ParagraphMergeSide {
+  paragraph: SourceElement
+  /** 문단 맨 앞 caret anchor id(offset 0). */
+  startCaretId?: string
+  /** 문단 맨 끝 caret anchor id와 그 offset. */
+  endCaretId?: string
+  endOffset: number
+  /** command locator(`paragraphLocator`). */
+  locatorId?: string
+}
+
+/**
+ * 문단의 맨 앞(`before`)·맨 끝(`after`) 합성 caret anchor(빈 문단, 표·개체 앞뒤). viewer decoder가 그 문단에 붙이는 것과 같다
+ * (`locateHwpxEmptyParagraph`·`locateHwpxBesideCaret`가 같은 판정을 한다). 없으면 undefined.
+ */
+function syntheticEdgeCaret(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  tree: SourceTree,
+  paragraph: SourceElement,
+  side: 'before' | 'after'
+): string | undefined {
+  const ordinal = paragraphOrdinal(tree, paragraph)
+  const empty = emptyParagraphAnchorId(sectionPath, ordinal)
+  if (locateHwpxEmptyParagraph(sourcePackage, sectionPath, empty)?.paragraph === paragraph) return empty
+  for (const kind of ['table', 'object'] as const) {
+    const id = besideCaretAnchorId(sectionPath, ordinal, side, kind)
+    if (locateHwpxBesideCaret(sourcePackage, sectionPath, id)?.paragraph === paragraph) return id
+  }
+  return undefined
+}
+
+/** 경계 병합에서 문단 하나의 모양. 구조 규칙을 통과한 문단은 첫·마지막 `hp:t`, 아니면 개체 문단 규칙으로 정한다. */
+function sourceMergeSide(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  tree: SourceTree,
+  paragraph: SourceElement
+): SourceMergeSide {
+  const access = sourceParagraphStructureAccess(tree)
+  const anchors = listHwpxTextAnchors(sourcePackage, sectionPath)
+  const textLength = (id: string | undefined) => id === undefined ? undefined : anchors.find((anchor) => anchor.textNodeId === id)?.text.length
+  let locatorId: string | undefined
+  try {
+    locatorId = paragraphLocator(sourcePackage, sectionPath, tree, paragraph)
+  } catch {
+    locatorId = undefined
+  }
+  const textId = (node: SourceNode | undefined) => node && node.kind === 'element' ? textNodeIdFor(sourcePackage, sectionPath, node) : undefined
+  const edges = (startCaretId: string | undefined, endCaretId: string | undefined) => {
+    const endOffset = endCaretId === undefined ? undefined : isSyntheticLocator(endCaretId) ? 0 : textLength(endCaretId)
+    return {
+      ...(startCaretId !== undefined ? { startCaretId } : {}),
+      ...(endCaretId !== undefined && endOffset !== undefined ? { endCaretId } : {}),
+      startCaret: startCaretId !== undefined,
+      endCaret: endCaretId !== undefined && endOffset !== undefined,
+      endOffset: endOffset ?? 0
+    }
+  }
+  if (isSimpleParagraph(tree, paragraph)) {
+    const texts = ownTextNodes(paragraph)
+    return {
+      paragraph, ok: true, removable: false, stayLeft: false, table: false, startText: true, endText: true,
+      locator: locatorId !== undefined, ...(locatorId !== undefined ? { locatorId } : {}),
+      ...edges(textId(texts[0]), textId(texts[texts.length - 1]))
+    }
+  }
+  const analysis = paragraphSplitAnalysis<SourceNode>(paragraph, access)
+  let shape = paragraphMergeShape(analysis)
+  // 각주·미주·머리말·꼬리말·글상자 문단에서 그림·표 같은 개체가 든 문단은 읽기 전용이다(capability `sublistStructure`와 같다).
+  if (shape.ok && paragraph.parent?.name === 'hp:subList' && paragraph.parent.parent?.name !== 'hp:tc' && hasRunObject(paragraph)) {
+    shape = { ...shape, ok: false, violation: SUBLIST_OBJECT_BLOCK }
+  }
+  // 규칙 위반은 전과 같은 구조 규칙 message를 쓴다.
+  const violation = analysis.violation
+    ? paragraphStructureViolation<SourceNode>(paragraph, access, { numberRun: isNoteNumberParagraph(paragraph) }) ?? analysis.violation
+    : shape.violation
+  const startCaretId = analysis.leadingText ? textId(analysis.leadingText) : shape.ok ? syntheticEdgeCaret(sourcePackage, sectionPath, tree, paragraph, 'before') : undefined
+  const endCaretId = analysis.trailingText ? textId(analysis.trailingText) : shape.ok ? syntheticEdgeCaret(sourcePackage, sectionPath, tree, paragraph, 'after') : undefined
+  return {
+    paragraph,
+    ...shape,
+    ...(violation ? { violation } : {}),
+    locator: locatorId !== undefined,
+    ...(locatorId !== undefined ? { locatorId } : {}),
+    ...edges(shape.ok ? startCaretId : undefined, shape.ok ? endCaretId : undefined)
+  }
+}
+
+const SUBLIST_OBJECT_BLOCK = {
+  block: 'PARAGRAPH_HAS_OBJECT',
+  message: '각주·머리말·꼬리말·글상자의 그림·표 문단은 합치지 않습니다.'
+} as const
+
+/** run 직속 자식에 그림·표·수식·도형 같은 개체(`SPLIT_MOVABLE_OBJECTS`)가 있는지. */
+function hasRunObject(paragraph: SourceElement): boolean {
+  return paragraphRuns(paragraph).some((run) =>
+    run.children.some((child) => child.kind === 'element' && SPLIT_MOVABLE_OBJECTS.has(child.name)))
+}
+
+/** 합성 caret anchor id의 문단 순서 번호를 `delta`만큼 옮긴다(앞 빈 문단을 지운 뒤). `hp:t` anchor는 그대로다. */
+function shiftSyntheticCaret(textNodeId: string, delta: number): string {
+  const empty = parseEmptyParagraphAnchorId(textNodeId)
+  if (empty) return emptyParagraphAnchorId(empty.sectionPath, empty.paragraphOrdinal + delta)
+  const beside = parseBesideCaretAnchorId(textNodeId)
+  if (beside) return besideCaretAnchorId(beside.sectionPath, beside.paragraphOrdinal + delta, beside.side, beside.kind)
+  return textNodeId
+}
+
+/**
+ * 경계 병합(문단 맨 앞 Backspace·맨 끝 Delete). 2단계(2026-12-14)부터 빈 문단 지우기와 표·그림·개체가 든 문단과의 합치기도 받는다
+ * ({@link paragraphMergeDecision}, capability와 같은 함수).
+ * - caret은 문단 맨 앞(앞에 개체가 없는 첫 `hp:t` 0 위치, 그런 글자가 없으면 빈 문단·표/개체 앞 합성 caret)이나 맨 끝이어야 한다.
+ * - 빈 문단 지우기: 빈 문단만 떼고 이웃 문단은 byte 그대로 둔다. caret은 caret이 있던 빈 문단이면 이웃 문단 끝(Backspace)·맨 앞(Delete),
+ *   이웃이 빈 문단이면 그대로다.
+ * - 합치기: 뒤 문단 run을 원문 그대로 앞 문단 끝에 옮긴다(앞 문단 여는 tag·문단 모양, 표·그림·수식 원문 그대로). caret은 두 문단이
+ *   맞닿는 자리(글자 쪽)다.
+ * command는 앞 문단부터 뒤 문단까지의 원문 fragment 교체라 실행 취소는 원래 bytes를 그대로 되살린다.
+ */
 export function planMergeParagraph(
   sourcePackage: HwpxSourcePackage,
   selection: EditorSelection,
@@ -493,75 +595,79 @@ export function planMergeParagraph(
   ) {
     throw new HwpxEditConflictError('문단 병합은 접힌 caret에서만 지원합니다.')
   }
-  const current = locateParagraph(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
-  const { tree } = current
-  // 개체가 든 문단도 양쪽이 개체 문단 병합 조건을 만족하면 받는다(2단계 B). caret은 앞에 개체가 없는 첫 `hp:t` 맨 앞이거나
-  // 뒤에 개체가 없는 마지막 `hp:t` 맨 끝이어야 한다(개체 바로 뒤 Backspace는 개체 지우기라 병합이 아니다).
-  assertMergeSide(tree, current.paragraph, direction === 'previous' ? 'second' : 'first')
-  const simpleCurrent = isSimpleParagraph(tree, current.paragraph)
-  const currentTexts = ownTextNodes(current.paragraph)
-  const currentItems = ownRunItems(current.paragraph)
-  const currentAnchor = listHwpxTextAnchors(sourcePackage, selection.sectionPath).find(
-    (candidate) => candidate.textNodeId === normalized.start.textNodeId
-  )!
-  if (
-    direction === 'previous' &&
-    (currentTexts[0] !== current.textNode || normalized.start.offset !== 0 || (!simpleCurrent && currentItems[0] !== current.textNode))
-  ) {
+  const { sectionPath } = selection
+  const caretId = normalized.start.textNodeId
+  const { tree, paragraph } = isSyntheticLocator(caretId)
+    ? locateSyntheticParagraph(sourcePackage, sectionPath, caretId)
+    : locateParagraph(sourcePackage, sectionPath, caretId)
+  const current = sourceMergeSide(sourcePackage, sectionPath, tree, paragraph)
+  if (!current.ok) throw new HwpxEditConflictError(current.violation!.message)
+  // 구역·쪽 정의가 든 문단은 앞 문단과 합칠 수 없다(전과 같은 구조 규칙 message).
+  if (direction === 'previous' && current.stayLeft) {
+    throw new HwpxEditConflictError(
+      paragraphStructureViolation<SourceNode>(paragraph, sourceParagraphStructureAccess(tree))?.message ??
+        '구역·쪽 설정이 든 문단은 앞 문단과 합칠 수 없습니다.'
+    )
+  }
+  // caret은 문단 맨 앞·맨 끝이어야 한다(개체 바로 뒤 Backspace는 개체 지우기라 병합이 아니다).
+  if (direction === 'previous' && (current.startCaretId !== caretId || normalized.start.offset !== 0)) {
     throw new HwpxEditConflictError('이전 문단 병합은 문단 맨 앞에서만 지원합니다.')
   }
-  if (
-    direction === 'next' &&
-    (currentTexts[currentTexts.length - 1] !== current.textNode ||
-      normalized.start.offset !== currentAnchor.text.length ||
-      (!simpleCurrent && currentItems[currentItems.length - 1] !== current.textNode))
-  ) {
+  if (direction === 'next' && (current.endCaretId !== caretId || normalized.start.offset !== current.endOffset)) {
     throw new HwpxEditConflictError('다음 문단 병합은 문단 맨 끝에서만 지원합니다.')
   }
 
-  const paragraphs = scopedParagraphs(current.scope)
-  const currentIndex = paragraphs.indexOf(current.paragraph)
+  const paragraphs = scopedParagraphs(paragraph.parent!)
+  const currentIndex = paragraphs.indexOf(paragraph)
   const neighborParagraph = paragraphs[currentIndex + (direction === 'previous' ? -1 : 1)]
   if (currentIndex < 0 || !neighborParagraph) {
     throw new EditingOperationError('EDITING_NOT_APPLICABLE', '병합할 인접 문단이 없습니다.')
   }
-  const neighborTexts = findDescendantSourceElements(neighborParagraph, 'hp:t')
-  if (!neighborTexts.length) throw new HwpxEditConflictError('인접 문단에 text anchor가 없습니다.')
-  const neighborSide = direction === 'previous' ? 'first' : 'second'
-  if (
-    !isSimpleParagraph(tree, neighborParagraph) &&
-    !paragraphMergeSideAllowed(paragraphSplitAnalysis<SourceNode>(neighborParagraph, sourceParagraphStructureAccess(tree)), neighborSide) &&
-    nearestSourceAncestor(neighborTexts[0], 'hp:p') !== neighborParagraph
-  ) {
-    // 인접 문단 첫 글자가 표·글상자 같은 개체 안에 있다(전과 같은 message).
+  const neighbor = sourceMergeSide(sourcePackage, sectionPath, tree, neighborParagraph)
+  const first = direction === 'previous' ? neighbor : current
+  const second = direction === 'previous' ? current : neighbor
+  const decision = paragraphMergeDecision(first, second, direction)
+  if (decision.kind === 'blocked') throw new HwpxEditConflictError(decision.block.message)
+  if (betweenSource(tree, first.paragraph, second.paragraph).trim()) {
     throw new HwpxEditConflictError('두 문단 사이에 보존해야 할 콘텐츠가 있어 병합할 수 없습니다.')
   }
-  if (!ownTextNodes(neighborParagraph).length) throw new HwpxEditConflictError('인접 문단에 text anchor가 없습니다.')
-  assertMergeSide(tree, neighborParagraph, neighborSide)
 
-  const first = direction === 'previous' ? neighborParagraph : current.paragraph
-  const second = direction === 'previous' ? current.paragraph : neighborParagraph
-  if (betweenSource(tree, first, second).trim()) {
-    throw new HwpxEditConflictError('두 문단 사이에 보존해야 할 콘텐츠가 있어 병합할 수 없습니다.')
+  const caretAt = (textNodeId: string, offset: number): EditorSelection =>
+    ({ sectionPath, anchorTextNodeId: textNodeId, anchorOffset: offset, focusTextNodeId: textNodeId, focusOffset: offset })
+  let replacementFragment: string
+  let selectionAfter: EditorSelection
+  if (decision.kind === 'remove-first') {
+    // 앞 빈 문단을 지운다. 그 뒤 문단의 합성 caret 순서 번호는 하나 줄고(빈 문단에는 안쪽 문단이 없다), `hp:t` anchor는 그대로다.
+    replacementFragment = serializeSourceNode(tree, second.paragraph)
+    selectionAfter = direction === 'previous'
+      ? caretAt(shiftSyntheticCaret(caretId, -1), 0)
+      : caretAt(shiftSyntheticCaret(second.startCaretId!, -1), 0)
+  } else if (decision.kind === 'remove-second') {
+    replacementFragment = serializeSourceNode(tree, first.paragraph)
+    selectionAfter = direction === 'previous' ? caretAt(first.endCaretId!, first.endOffset) : { ...selection }
+  } else {
+    // run은 원문 표기 그대로 이어 붙인다(경계 `hp:t`의 inline `hp:tab`·entity 표기, 개체 원문도 그대로).
+    replacementFragment =
+      elementOpenTag(tree, first.paragraph) +
+      nodesSource(tree, paragraphRuns(first.paragraph)) +
+      nodesSource(tree, paragraphRuns(second.paragraph)) +
+      elementCloseTag(tree, first.paragraph)
+    // caret은 두 문단이 맞닿는 자리. caret 쪽이 개체로 끝나면(시작하면) 이웃 문단의 맞닿는 글자로 옮긴다.
+    const junction = direction === 'previous'
+      ? (second.startText ? selection : first.endCaretId !== undefined ? caretAt(first.endCaretId, first.endOffset) : undefined)
+      : (first.endText ? selection : second.startCaretId !== undefined ? caretAt(second.startCaretId, 0) : undefined)
+    if (!junction) throw new HwpxEditConflictError('합친 뒤 caret을 둘 글자가 없어 합칠 수 없습니다.')
+    selectionAfter = { ...junction }
   }
-  const firstRuns = paragraphRuns(first)
-  const secondRuns = paragraphRuns(second)
-  // run은 원문 표기 그대로 이어 붙인다(경계 `hp:t`의 inline `hp:tab`·entity 표기, 개체 원문도 그대로).
-  const mergedFragment =
-    elementOpenTag(tree, first) +
-    nodesSource(tree, firstRuns) +
-    nodesSource(tree, secondRuns) +
-    elementCloseTag(tree, first)
-  const locatorTextNodeId = textNodeIdFor(sourcePackage, selection.sectionPath, ownTextNodes(first)[0])
   return {
     command: {
       type: 'replace-paragraph-fragment',
-      sectionPath: selection.sectionPath,
-      textNodeId: locatorTextNodeId,
-      expectedFragment: nodesSource(tree, siblingRange(first, second)),
-      replacementFragment: mergedFragment
+      sectionPath,
+      textNodeId: first.locatorId!,
+      expectedFragment: nodesSource(tree, siblingRange(first.paragraph, second.paragraph)),
+      replacementFragment
     },
-    selectionAfter: { ...selection }
+    selectionAfter
   }
 }
 
@@ -759,8 +865,16 @@ export function applyReplaceParagraphFragmentCommand(
   const nextPackage = withSerializedTree(sourcePackage, command.sectionPath, tree)
   putPackageTrees(nextPackage, trees)
   // 합성 anchor locator(빈 문단 Enter·표 앞뒤 Enter)는 문단 순서 번호를 쓰므로 바뀐 뒤 첫 문단을 가리키는 locator를 다시 정한다.
+  // 글자 locator라도 바뀐 첫 문단에 그 글자가 없으면(빈 문단에 뒤 문단 글자를 합친 뒤 실행 취소 등) 첫 문단 locator를 다시 정한다.
   const firstReplacement = replacement.find((node): node is SourceElement => node.kind === 'element' && node.name === 'hp:p')
-  const inverseTextNodeId = synthetic && firstReplacement
+  const locatesFirst = (): boolean => {
+    try {
+      return locateParagraph(nextPackage, command.sectionPath, command.textNodeId).paragraph === firstReplacement
+    } catch {
+      return false
+    }
+  }
+  const inverseTextNodeId = firstReplacement && (synthetic || !locatesFirst())
     ? paragraphLocator(nextPackage, command.sectionPath, tree, firstReplacement)
     : command.textNodeId
   return {

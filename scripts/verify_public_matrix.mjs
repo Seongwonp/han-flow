@@ -134,7 +134,8 @@ const EDIT_SCOPE_CASES = [
 const DECORATION_TARGETS = ['header', 'footer']
 
 // 개체 앞·뒤 caret E2E(createObjectOnlyParagraphHwpx, 1쪽, 2026-12-14): 글자 칸 없이 수식만 든 본문 문단의 개체 앞·뒤 합성 caret에서
-// Enter(빈 문단이 앞·뒤에 생기고 개체 문단은 그대로)·실행 취소를 한 뒤 글자를 넣고 실행 취소·다시 실행·Save As하고 저장본을 다시 연다.
+// Enter(빈 문단이 앞·뒤에 생기고 개체 문단은 그대로)·실행 취소, 다시 Enter 뒤 Backspace로 빈 문단 지우기와 개체 앞 Backspace·개체 뒤
+// Delete로 이웃 글자 문단과 합치기·실행 취소(2026-12-14)를 한 뒤 글자를 넣고 실행 취소·다시 실행·Save As하고 저장본을 다시 연다.
 const OBJECT_CARET_CASES = [
   { target: 'object-caret', text: '식앞글', side: 'before' },
   { target: 'object-caret-after', text: '식뒤글', side: 'after' }
@@ -768,7 +769,10 @@ try {
         : `object-caret ${target}: 개체 ${side === 'before' ? '앞' : '뒤'} 합성 caret에서 새 hp:t로 옮겨 가는 편집이 검증되지 않음`,
       editingProbe?.objectEnterProbe?.split && editingProbe.objectEnterProbe.objectKept
         ? undefined
-        : `object-caret ${target}: 개체 caret Enter가 검증되지 않음(${JSON.stringify(editingProbe?.objectEnterProbe)})`
+        : `object-caret ${target}: 개체 caret Enter가 검증되지 않음(${JSON.stringify(editingProbe?.objectEnterProbe)})`,
+      editingProbe?.objectMergeProbe?.emptyRemoved && editingProbe.objectMergeProbe.joined && editingProbe.objectMergeProbe.undone
+        ? undefined
+        : `object-caret ${target}: 빈 문단 Backspace·개체 문단 경계 합치기가 검증되지 않음(${JSON.stringify(editingProbe?.objectMergeProbe)})`
     ]),
     ...DECORATION_TARGETS.flatMap((target) => [
       editScope(target)?.editingProbe?.decorationInstances >= 2
@@ -900,6 +904,7 @@ try {
       passed,
       anchorTransition: editingProbe?.anchorTransition,
       enter: editingProbe?.objectEnterProbe,
+      merge: editingProbe?.objectMergeProbe,
       reopenedTextPresent: saveAs?.reopenedTextPresent
     })),
     editScope: editScopeResults.map(({ target, passed, totalPages, editingProbe, saveAs }) => ({

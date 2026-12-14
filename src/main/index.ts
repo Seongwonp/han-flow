@@ -386,7 +386,7 @@ function captureVisualState(window: BrowserWindow): void {
   const editMode = testValue('HAN_FLOW_VISUAL_EDIT_MODE') ?? 'composition'
   const editCellEnabled = testValue('HAN_FLOW_VISUAL_EDIT_CELL') === '1'
   // 문단 편집 E2E 대상: table-caret·table-caret-after(표 앞·뒤 글자), object-caret·object-caret-after(수식·그림만 든 문단의 개체 앞·뒤
-  // 글자, 입력 전에 그 caret에서 Enter·실행 취소도 한다), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
+  // 글자, 입력 전에 그 caret에서 Enter·실행 취소, 빈 문단 Backspace·이웃 글자 문단과 합치기·실행 취소도 한다), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
   // column(2단 영역 둘째 단의 본문 문단), line-split(쪽 사이에서 줄 단위로 나뉜 문단의 앞 조각), text-box(글상자 글), memo(메모 본문).
   // 없으면 본문 문단·표 셀.
   const editTarget = testValue('HAN_FLOW_VISUAL_EDIT_TARGET')
@@ -1369,6 +1369,62 @@ function captureVisualState(window: BrowserWindow): void {
           target.focus()
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         }
+        // 빈 문단·개체 문단 경계 Backspace·Delete(2026-12-14): 같은 caret에서 Enter로 빈 문단을 다시 만든 뒤 Backspace로 빈 문단을 지우면
+        // (앞 caret은 개체 앞 caret에서, 뒤 caret은 새 빈 문단에서) 빈 문단이 사라지고 원래 개체 caret이 돌아와야 한다. 이어서 개체 앞
+        // Backspace·개체 뒤 Delete로 이웃 글자 문단과 합치면 개체만 든 문단의 caret이 사라지고, 실행 취소하면 돌아온다.
+        let objectMergeProbe
+        if (${JSON.stringify(editTarget ?? '')}.startsWith('object-caret')) {
+          setPhase('object-merge')
+          const paragraphPrefix = anchorId.slice(0, anchorId.lastIndexOf(':'))
+          const ordinal = Number(paragraphPrefix.slice(paragraphPrefix.lastIndexOf(':') + 1))
+          const sectionPrefix = paragraphPrefix.slice(0, paragraphPrefix.lastIndexOf(':') + 1)
+          const before = anchorId.endsWith(':object-before')
+          const emptyId = sectionPrefix + (before ? ordinal : ordinal + 1) + ':empty'
+          const keptId = before ? sectionPrefix + (ordinal + 1) + ':object-before' : anchorId
+          const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const press = async (element, inputType) => {
+            element.focus()
+            const offset = inputType === 'deleteContentForward' ? (element.textContent ?? '').length : 0
+            setSelection(element, offset, offset)
+            element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+            await frames()
+            element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType }))
+          }
+          setSelection(target, 0, 0)
+          target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+          await frames()
+          target.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+          const empty = await waitFor(() => surfaceById(emptyId)?.dataset.inputReady === 'true' ? surfaceById(emptyId) : undefined)
+          const removeFrom = before ? await waitFor(() => surfaceById(keptId)?.dataset.inputReady === 'true' ? surfaceById(keptId) : undefined) : empty
+          await press(removeFrom, 'deleteContentBackward')
+          target = await waitFor(() => {
+            const candidate = currentTarget()
+            return !surfaceById(emptyId) && candidate?.dataset.inputReady === 'true' ? candidate : undefined
+          })
+          const emptyRemoved = true
+          await press(target, before ? 'deleteContentBackward' : 'deleteContentForward')
+          const joined = Boolean(await waitFor(() => !currentTarget()))
+          // 합치기·빈 문단 지우기·Enter 세 단계를 모두 실행 취소해 실행 취소 기록을 probe 앞 상태로 돌린다. 기록이 남으면 뒤 입력 probe의
+          // commit 대기(실행 취소 버튼 켜짐)가 입력 반영 전에 끝나 합성 caret surface를 편집 결과로 잘못 잡는다.
+          const undoOnce = async (ready) => {
+            const undoButton = await waitFor(() => {
+              const button = document.querySelector('[aria-label="실행 취소"]')
+              return button && !button.disabled ? button : undefined
+            })
+            undoButton.click()
+            return waitFor(ready)
+          }
+          await undoOnce(() => currentTarget()?.dataset.inputReady === 'true')
+          await undoOnce(() => surfaceById(emptyId)?.dataset.inputReady === 'true')
+          target = await undoOnce(() => {
+            const candidate = currentTarget()
+            return !surfaceById(emptyId) && candidate?.dataset.inputReady === 'true' ? candidate : undefined
+          })
+          const undone = Boolean(await waitFor(() => document.querySelector('[aria-label="실행 취소"]')?.disabled))
+          objectMergeProbe = { emptyRemoved, joined, undone }
+          target.focus()
+          await frames()
+        }
         const mode = ${JSON.stringify(editMode)}
         let expected
         let selectionBefore
@@ -1681,6 +1737,7 @@ function captureVisualState(window: BrowserWindow): void {
             .every((element) => element.textContent === expected),
           anchorTransition: anchorId === editedAnchorId ? undefined : { from: anchorId, to: editedAnchorId },
           objectEnterProbe,
+          objectMergeProbe,
           noteKind: editedNoteKind,
           objectKind: editedObjectKind,
           navigationProbe,

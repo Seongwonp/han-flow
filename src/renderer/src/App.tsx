@@ -1276,8 +1276,10 @@ function ParagraphBody({
   const emptyParagraph = Boolean(editableTexts?.some((text) => isEmptyParagraphText(text)))
   // 문단 구조 command(Enter·경계 병합·여러 문단 범위) gate는 capability와 같은 규칙(`paragraph_structure.ts`)을 쓴다.
   // 개체가 든 문단은 글자 입력은 그대로 받고 문단 나눔·병합·여러 문단 범위에서만 빠진다.
-  const structure = objectTexts ? undefined : activeEditing?.structureOf?.(paragraph.id)
-  const structureGate: ParagraphStructureGate = objectTexts ? objectParagraphGate(paragraph) : activeEditing?.structureGate ?? structure?.gate ??
+  // 개체 문단도 경계 병합은 이웃 문단과의 gate(capability와 같은 `siblingStructure`)를 따른다(2026-12-14).
+  const structure = activeEditing?.structureOf?.(paragraph.id)
+  const siblingGate = activeEditing?.structureGate ?? structure?.gate
+  const structureGate: ParagraphStructureGate = objectTexts ? objectParagraphGate(paragraph, siblingGate) : siblingGate ??
     (paragraph.structureBlock ? { split: paragraph.structureBlock, mergePrevious: paragraph.structureBlock, mergeNext: paragraph.structureBlock } : {})
   const structureBlocked = Boolean(structureGate.split)
   // 개체 문단은 개체를 사이에 둔 글자 묶음마다 scope가 따로라(개체를 넘는 범위를 만들지 않는다) 문단 단위 scope가 없다.
@@ -1301,7 +1303,7 @@ function ParagraphBody({
   const surfaceGate = (textNodeId: string): ParagraphStructureGate => anchorStructureGate(paragraph, structureGate, textNodeId)
   const paragraphStructureUnavailable = (gate: ParagraphStructureGate) => (action: ParagraphStructureAction) => {
     activeEditing?.onParagraphStructureUnavailable(
-      emptyParagraph && !objectTexts && action !== 'split' ? 'EMPTY_PARAGRAPH' : action === 'split' ? gate.split : gate[action] ?? gate.split,
+      action === 'split' ? gate.split : gate[action] ?? gate.split,
       action
     )
   }
@@ -1406,10 +1408,10 @@ function ParagraphBody({
       onRangeCommit={activeEditing.onRangeCommit}
       onSplitParagraph={activeEditing.onSplitParagraph}
       onMergeParagraph={activeEditing.onMergeParagraph}
-      allowMergePrevious={!objectTexts && !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true)}
-      allowMergeNext={!objectTexts && !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true)}
-      mergePreviousBlocked={objectTexts ? true : !emptyParagraph && index === 0 && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(gate.mergePrevious)}
-      mergeNextBlocked={objectTexts ? true : !emptyParagraph && index === editableTexts.length - 1 && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(gate.mergeNext)}
+      allowMergePrevious={(objectTexts || emptyParagraph || index === 0) && (activeEditing.allowParagraphMergePrevious ?? true)}
+      allowMergeNext={(objectTexts || emptyParagraph || index === editableTexts.length - 1) && (activeEditing.allowParagraphMergeNext ?? true)}
+      mergePreviousBlocked={(objectTexts || emptyParagraph || index === 0) && (activeEditing.allowParagraphMergePrevious ?? true) && Boolean(gate.mergePrevious)}
+      mergeNextBlocked={(objectTexts || emptyParagraph || index === editableTexts.length - 1) && (activeEditing.allowParagraphMergeNext ?? true) && Boolean(gate.mergeNext)}
       allowParagraphStructure={Boolean(activeEditing.allowParagraphStructure) && !gate.split}
       onParagraphStructureUnavailable={paragraphStructureUnavailable(gate)}
       onHistory={activeEditing.onHistory}
@@ -1866,7 +1868,7 @@ export function TableView({
             }
           // 셀 구조 편집이 안 되는 셀(안쪽 표·병합·머리글 셀, 여러 run·빈 문단·개체 문단이 있는 셀)과 안쪽 표가 든 셀 문단.
           // 범위는 문단 하나지만 Enter·경계 병합은 문단마다 gate로 연다(2단계 A1~A3). 표·그림이 든 셀 문단은 글자 run마다 입력
-          // surface를 두고(개체 문단, 나눔·병합은 막는다) 안쪽 표 셀에도 편집 props를 넘긴다.
+          // surface를 두고(개체 문단, Enter·병합은 anchor마다 gate) 안쪽 표 셀에도 편집 props를 넘긴다.
           : editing && (cellMode === 'text' || (!measurable && paragraph.content.some((item) => item.type === 'table')))
             ? {
                 ...editing,

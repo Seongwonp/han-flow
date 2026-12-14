@@ -1444,3 +1444,65 @@ export function createObjectOnlyParagraphHwpx(directory: string, fileName = 'han
   zip.writeZip(path)
   return path
 }
+
+/**
+ * 빈 문단 Backspace·Delete와 그림·표 문단 경계 합치기 검증용 합성 문서(직접 작성, 개인정보 없음, 2단계 2026-12-14). A4 한 쪽.
+ * 문단 순서 번호(`#hp:p:N`): 0 제목(구역 정의), 1 글자 가, 2 빈 문단, 3 글자 나, 4 그림만 든 문단, 5 글자 다, 6 표만 든 문단(셀 문단
+ * 7 셀 첫, 8 빈 셀 문단, 9 셀 끝), 10 글자 라, 11 글자와 그림(그림으로 끝남), 12 글자 바, 13 쪽 나누기가 걸린 빈 문단, 14 글자 사,
+ * 15 표만 든 문단(셀 문단 16), 17 표만 든 문단(셀 문단 18), 19 끝 문단. 이웃 문단끼리 문단 모양(`paraPrIDRef`)이 다르다.
+ */
+export const PARAGRAPH_MERGE_TEXTS = {
+  title: '경계 병합 시험 문서',
+  a: '가 문단',
+  b: '나 문단',
+  c: '다 문단',
+  cellFirst: '셀 첫',
+  cellLast: '셀 끝',
+  d: '라 문단',
+  objectLead: '마 그림 앞',
+  e: '바 문단',
+  f: '사 문단',
+  cellOne: '표 하나',
+  cellTwo: '표 둘',
+  end: '아 끝 문단'
+} as const
+
+/** 경계 병합 문서의 `paragraphOrdinal`(위 설명 순서). */
+export const PARAGRAPH_MERGE_ORDINALS = {
+  empty: 2, picture: 4, table: 6, cellEmpty: 8, objectText: 11, pageBreakEmpty: 13, firstTable: 15, secondTable: 17
+} as const
+
+const mergeParagraph = (paraPr: number, runs: string, top: number, height = 1000, attributes = '') =>
+  `<hp:p paraPrIDRef="${paraPr}"${attributes}>${runs}<hp:linesegarray><hp:lineseg vertpos="${top}" vertsize="${height}"/></hp:linesegarray></hp:p>`
+const mergeText = (text: string) => `<hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run>`
+const mergeCellParagraph = (body: string) => `<hp:p paraPrIDRef="0">${body}</hp:p>`
+const T = PARAGRAPH_MERGE_TEXTS
+const paragraphMergeSection = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
+  ${mergeParagraph(0, `<hp:run charPrIDRef="0">${a4SecPr}</hp:run>${mergeText(T.title)}`, 0)}
+  ${mergeParagraph(1, mergeText(T.a), 1600)}
+  ${mergeParagraph(2, '<hp:run charPrIDRef="0"/>', 3200)}
+  ${mergeParagraph(1, mergeText(T.b), 4800)}
+  ${mergeParagraph(0, `<hp:run charPrIDRef="0">${objectPicture(8201)}</hp:run>`, 6400)}
+  ${mergeParagraph(2, mergeText(T.c), 8000)}
+  ${mergeParagraph(3, `<hp:run charPrIDRef="0">${objectTable('merge-table', objectCell(0, mergeCellParagraph(mergeText(T.cellFirst)) + mergeCellParagraph('<hp:run charPrIDRef="0"/>') + mergeCellParagraph(mergeText(T.cellLast))), 1, 15000)}</hp:run>`, 9600, 3000)}
+  ${mergeParagraph(1, mergeText(T.d), 13200)}
+  ${mergeParagraph(3, `<hp:run charPrIDRef="0"><hp:t>${T.objectLead}</hp:t>${objectPicture(8202)}</hp:run>`, 14800)}
+  ${mergeParagraph(2, mergeText(T.e), 16400)}
+  ${mergeParagraph(1, '<hp:run charPrIDRef="0"/>', 18000, 1000, ' pageBreak="1"')}
+  ${mergeParagraph(2, mergeText(T.f), 19600)}
+  ${mergeParagraph(0, `<hp:run charPrIDRef="0">${objectTable('merge-table-one', objectCell(0, mergeCellParagraph(mergeText(T.cellOne))), 1, 15000)}</hp:run>`, 21200, 3000)}
+  ${mergeParagraph(0, `<hp:run charPrIDRef="0">${objectTable('merge-table-two', objectCell(0, mergeCellParagraph(mergeText(T.cellTwo))), 1, 15000)}</hp:run>`, 24800, 3000)}
+  ${mergeParagraph(1, mergeText(T.end), 28400)}
+</hs:sec>`
+
+export function createParagraphMergeHwpx(directory: string, fileName = 'han-flow-paragraph-merge.hwpx'): string {
+  const path = join(directory, fileName)
+  const zip = new AdmZip(undefined, { noSort: true })
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(paragraphMergeSection))
+  zip.addFile('BinData/image1.png', transparentPng)
+  zip.writeZip(path)
+  return path
+}

@@ -17,7 +17,8 @@
  * 개체 anchor 문단(2026-12-14)은 같은 접근자로 {@link besideCaretTarget}가 정한다: 글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀
  * 문단의 첫 개체 앞·마지막 개체 뒤 caret(`#hp:p:N:object-before|after`). 첫 입력·Enter는 표 caret과 같은 길을 탄다.
  *
- * 경계 병합은 표가 든 문단이라 계속 막는다. Enter는 2단계 B부터 받는다: 표 앞·뒤 caret은 표 문단 앞·뒤에 빈 문단을 넣고(구역·쪽
+ * 경계 병합(2026-12-14)은 표 앞 caret Backspace·표 뒤 caret Delete로 이웃 글자 문단과 합친다(`paragraph_structure.ts`의
+ * `paragraphMergeDecision`, 표가 든 두 문단은 합치지 않는다). Enter는 2단계 B부터 받는다: 표 앞·뒤 caret은 표 문단 앞·뒤에 빈 문단을 넣고(구역·쪽
  * 정의가 든 표 문단의 표 앞은 막는다), 표 옆 글자 caret은 표를 caret 쪽 문단으로 옮겨 나눈다(`paragraph_structure.ts`의 `paragraphSplitAnalysis`).
  * 이 module은 renderer도 쓸 수 있도록 순수 함수만 둔다.
  */

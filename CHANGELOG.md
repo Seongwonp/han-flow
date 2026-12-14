@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 빈 문단 Backspace·Delete와 그림·표 문단 경계 합치기
+
+- 빈 문단에서 Backspace·Delete를 하면 그 문단만 지우고 caret을 앞 문단 끝·뒤 문단 맨 앞(표·개체 앞뒤 합성 caret 포함)으로 옮기며, 그림·표·수식만 든 문단과 글자 문단의 경계 Backspace·Delete는 뒤 문단 run을 원문 그대로 앞 문단에 옮겨 합침(앞 문단 모양 유지, `paragraphMergeDecision`을 코어·capability가 같이 씀). 표 둘을 한 문단에 넣는 합치기, 개체끼리 맞닿는 합치기, 구역 정의가 든 문단을 앞 문단에 합치기, 쪽·단 나누기가 걸린 빈 문단, 머리말·꼬리말·각주·글상자의 그림·표 문단은 거절. 복구 기록 형식은 그대로(version 9).
+
 ### 수식·그림만 든 문단에 개체 앞·뒤 caret
 
 - 글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀 문단에 표 앞·뒤 caret처럼 합성 caret(`#hp:p:N:object-before|after`)을 열어 글자 입력·Enter를 받음. 첫 입력은 개체 옆에 `hp:t`를 만들고 Enter는 개체 문단을 그대로 둔 채 빈 문단을 앞·뒤에 더하며, 실행 취소는 원본 bytes로 되돌림. 글자·문단 모양·각주·행열은 막음(capability `objectCaret`). 복구 기록 version 9(이전 version 기록의 개체 caret anchor는 거부). 합성 fixture `createObjectOnlyParagraphHwpx`, test `object_caret_text.test.ts`, verify:matrix object-caret 시나리오
