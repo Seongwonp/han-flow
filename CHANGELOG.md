@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 한/글 확인 시나리오 넓힘
+
+- `corpus:stage2-hancom`에 개체 caret 입력·Enter(O2), 빈 문단 지우기(M1), 개체 문단과 합치기(M2), 글자 없는 표 행 추가(T5) 추가. 실제 문서에 대상이 없으면 합성 문서로 돌리고 보고서에 표시(dry run 다시 열기 통과 84/84, capability 불일치 0)
+
 ### 글자 없는 표의 행·열 넣기·지우기
 
 - 글자 칸이 하나도 없는 표(셀이 빈 문단·수식·그림만)도 셀 문단의 합성 caret(`#hp:p:N:empty`·`#hp:p:N:object-before|after`)을 기준으로 행·열 넣기·지우기를 받음(capability `tableStructure`와 코어 `locateTable`이 같이 엶, 표 앞뒤 caret은 막음). 새 셀은 글자 칸 없는 빈 문단이라 원래 표에 없던 `hp:t`를 더하지 않고, 실행 취소는 원본 bytes. 복구 기록 version 10(이전 version 기록에서 합성 caret을 기준으로 한 표 command는 거부). 실제 문서 표 구조 218 → 223/230, 불일치 0. 머리말·꼬리말 안 표 6은 읽기 전용으로 두고, 셀이 안쪽 표만 든 틀 표 1은 caret이 없어 막음(알려진 제한). 편집 coverage는 `no-anchor`를 하위 사유로 나눔. 합성 fixture `createTextlessTableHwpx`, test `table_textless.test.ts`, verify:matrix textless-table 시나리오

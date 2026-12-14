@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { loadTypeScriptModule } from './corpus_runtime.mjs'
+import { loadGenerator, loadTypeScriptModule } from './corpus_runtime.mjs'
 import { summarizeViewerDocument } from './public_corpus.mjs'
 import { installTextMeasure, loadRhwp } from './hwp_to_hwpx_spike.mjs'
 import { compareHwpxBytes } from './lossless_diff.mjs'
@@ -22,6 +22,13 @@ import { readManifest, REAL_CORPUS_ROOT } from './real_corpus.mjs'
 //   T2 표 첫 행 아래 행 추가 · T3 표 열 추가 · T4 3행 이상 표의 둘째 행 지우기(안쪽 표 없는 행)
 //   (문서에 행·열이 열린 병합 표가 있으면 T2–T4는 그 표를 먼저 고르고 처음 열린 셀 기준으로 한다. 보고서 target.mergedTable, 2단계 C3)
 //   O1 개체(그림·표)가 든 문단 Enter(`structureSplit`) — 글자 +0, 문단 +1
+//   O2 개체만 든 문단의 개체 앞·뒤 합성 caret(`#hp:p:N:object-before|after`)에 한 글자 넣고 Enter — 글자 +1, 문단 +1, 개체 수 그대로
+//   M1 빈 문단 Backspace(막혔으면 Delete)로 지우기 — 글자 +0, 문단 -1, 개체 수 그대로. `hp:t` 없는 빈 문단(합성 anchor)을 먼저,
+//      없으면 빈 `hp:t` 하나만 든 문단을 쓴다(보고서 target.emptyKind). 앞쪽이 실제 문서에 없으면 합성 문서
+//      (`createParagraphMergeHwpx`)로도 한 번 돈다.
+//   M2 글자 문단과 이웃한 그림·표·개체 문단 합치기(글자 문단 맨 앞 Backspace·맨 끝 Delete) — 글자 +0, 문단 -1, 표 모양·개체 수 그대로
+//   T5 글자 없는 표(셀이 빈 문단·개체만)의 셀 합성 caret에서 행 추가 — 행 +1. 실제 문서(본문)에 대상이 없으면 합성 문서
+//      (`createTextlessTableHwpx`)로 한 번 돌리고 보고서에 `synthetic: true`로 적는다.
 // 보고서·console에는 익명 id·수치만 남긴다(문서 글·파일 이름은 남기지 않는다).
 //
 // 사용: node scripts/corpus/stage2_hancom.mjs --out <dir> [--hancom] [--start-from <dir>] [--real [--kind K] [--exclude-kind K] | <a.hwp|a.hwpx> ...]
@@ -32,10 +39,24 @@ const SCENARIOS = [
   { id: 'T2', label: '표 첫 행 아래 행 추가', kind: 'table', characterDelta: 0, rowDelta: 1, columnDelta: 0 },
   { id: 'T3', label: '표 열 추가', kind: 'table', characterDelta: 0, rowDelta: 0, columnDelta: 1 },
   { id: 'T4', label: '표 행 지우기', kind: 'table', rowDelta: -1, columnDelta: 0 },
-  { id: 'O1', label: '개체 든 문단 Enter', kind: 'split', characterDelta: 0, paragraphDelta: 1 }
+  { id: 'O1', label: '개체 든 문단 Enter', kind: 'split', characterDelta: 0, paragraphDelta: 1 },
+  { id: 'O2', label: '개체 caret 입력·Enter', kind: 'object-caret', paragraphDelta: 1, objectsSame: true },
+  { id: 'M1', label: '빈 문단 지우기', kind: 'merge', characterDelta: 0, paragraphDelta: -1, objectsSame: true },
+  { id: 'M2', label: '개체 문단과 합치기', kind: 'merge', characterDelta: 0, paragraphDelta: -1, objectsSame: true },
+  { id: 'T5', label: '글자 없는 표 행 추가', kind: 'table', characterDelta: 0, rowDelta: 1, columnDelta: 0, objectsSame: true }
 ]
+// O2가 개체 caret에 넣는 글자(CP949에 있는 한 글자).
+const O2_INSERT = '가'
 // 한/글 쪽 수 변화 허용(편집한 줄·행이 쪽을 넘기거나 줄일 수 있다). 0이 아니면 보고서에 그대로 적는다.
-const ALLOWED_PAGE_DELTA = { T1: [0, 1], T2: [0, 1], T3: [0, 1], T4: [0, -1], O1: [0, 1] }
+const ALLOWED_PAGE_DELTA = { T1: [0, 1], T2: [0, 1], T3: [0, 1], T4: [0, -1], O1: [0, 1], O2: [0, 1], M1: [0, -1], M2: [0, -1], T5: [0, 1] }
+// 실제 문서가 새 편집 경로를 한 번도 거치지 않으면 쓰는 합성 문서(`tests/fixtures/public/create_synthetic_hwpx.ts`).
+// T5는 글자 없는 표가 본문에 없을 때, M1은 `hp:t` 없는 빈 문단(합성 anchor) 지우기가 한 번도 없을 때(빈 `hp:t` 문단만 지웠을 때 포함).
+const SYNTHETIC_FALLBACKS = [
+  { scenario: 'T5', generator: 'createTextlessTableHwpx', covered: (row) => row.applicable },
+  { scenario: 'M1', generator: 'createParagraphMergeHwpx', covered: (row) => row.applicable && row.target?.emptyKind === 'empty' }
+]
+const SYNTHETIC_ANCHOR = /#hp:p:\d+:(?:empty|(?:table|object)-(?:before|after))$/u
+const EMPTY_ANCHOR = /#hp:p:\d+:empty$/u
 const MAX_ATTEMPTS = 25
 const DEFAULT_START_FROM = resolve(REAL_CORPUS_ROOT, 'side_by_side')
 
@@ -46,7 +67,7 @@ function loadCore() {
     decodeViewerDocument: loadTypeScriptModule('src/core/parser/viewer_decoder.ts').decodeViewerDocument,
     paginateViewerDocument: loadTypeScriptModule('src/core/layout/pagination.ts').paginateViewerDocument,
     ...pick(loadTypeScriptModule('src/core/editing/editing_capability.ts'), ['listEditingAnchorContexts', 'editingCapabilities']),
-    planSplitParagraph: loadTypeScriptModule('src/core/editing/paragraph_patch.ts').planSplitParagraph,
+    ...pick(loadTypeScriptModule('src/core/editing/paragraph_patch.ts'), ['planSplitParagraph', 'planMergeParagraph']),
     ...pick(loadTypeScriptModule('src/core/editing/table_patch.ts'), ['planInsertTableRowAfter', 'planInsertTableColumnAfter', 'planDeleteTableRow']),
     applyEditTransaction: loadTypeScriptModule('src/core/editing/transaction.ts').applyEditTransaction,
     saveHwpxAs: loadTypeScriptModule('src/core/editing/save_as.ts').saveHwpxAs
@@ -100,12 +121,19 @@ export function documentShape(document) {
   const tables = []
   const cellOf = new Map()
   const markedAnchors = new Set()
-  const visitParagraphs = (paragraphs, cell, entry) => {
+  // 개체 수(표·그림·자리 표시 종류별, 글상자·각주 안 포함)와 본문·표 셀의 이웃 문단 목록(글상자·각주 안은 뺀다).
+  const objects = {}
+  const lists = []
+  const visitParagraphs = (paragraphs, cell, entry, sublist = false) => {
+    if (!sublist) lists.push({ structure: cell ? 'TABLE_CELL_TEXT' : 'TOP_LEVEL_TEXT', paragraphs })
     for (const paragraph of paragraphs) {
       for (const item of paragraph.content) {
+        if (item.type === 'table' || item.type === 'image') objects[item.type] = (objects[item.type] ?? 0) + 1
+        else if (item.type === 'object-placeholder') objects[item.kind] = (objects[item.kind] ?? 0) + 1
         if (item.type === 'text') {
           if (paragraph.marker && item.sourceAnchor) markedAnchors.add(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId))
           if (cell && item.sourceAnchor) cellOf.set(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId), cell)
+          if (cell && item.sourceAnchor && !SYNTHETIC_ANCHOR.test(item.sourceAnchor.textNodeId)) tables[cell.table].hasText = true
           if (cell) {
             tables[cell.table].rowInk[cell.row] += ink(item.text)
             tables[cell.table].rowHancomInk[cell.row] += hancomInk(item.text)
@@ -114,32 +142,32 @@ export function documentShape(document) {
           }
         } else if (item.type === 'table') {
           if (cell) tables[cell.table].rowNested[cell.row] = true
-          visitTable(item)
+          visitTable(item, sublist)
         } else if (item.type === 'object-placeholder') {
           // 글상자 등 안쪽 문단이 든 행은 행 지우기 글자 수 기대를 셀 글만으로 셀 수 없으므로 안쪽 표처럼 뺀다.
           if (cell && (item.paragraphs || item.note)) tables[cell.table].rowNested[cell.row] = true
-          if (item.paragraphs) visitParagraphs(item.paragraphs)
-          if (item.note) visitParagraphs(item.note.paragraphs)
+          if (item.paragraphs) visitParagraphs(item.paragraphs, undefined, undefined, true)
+          if (item.note) visitParagraphs(item.note.paragraphs, undefined, undefined, true)
         } else if (item.type === 'note-list') {
-          for (const note of item.notes) visitParagraphs(note.paragraphs)
+          for (const note of item.notes) visitParagraphs(note.paragraphs, undefined, undefined, true)
         }
       }
     }
   }
-  const visitTable = (table) => {
+  const visitTable = (table, sublist) => {
     const index = tables.length
     const merged = table.rows.some((row) => row.cells.some((cell) => cell.rowSpan !== 1 || cell.columnSpan !== 1))
-    tables.push({ rows: table.rows.length, columns: table.columnCount, merged, rowInk: table.rows.map(() => 0), rowHancomInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false), cells: [] })
+    tables.push({ rows: table.rows.length, columns: table.columnCount, merged, hasText: false, rowInk: table.rows.map(() => 0), rowHancomInk: table.rows.map(() => 0), rowNested: table.rows.map(() => false), cells: [] })
     table.rows.forEach((row, rowIndex) => {
       for (const cell of row.cells) {
         const entry = { row: rowIndex, column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, ink: 0, hancomInk: 0 }
         tables[index].cells.push(entry)
-        visitParagraphs(cell.paragraphs, { table: index, row: rowIndex, column: cell.column }, entry)
+        visitParagraphs(cell.paragraphs, { table: index, row: rowIndex, column: cell.column }, entry, sublist)
       }
     })
   }
   for (const section of document.sections) visitParagraphs(section.blocks)
-  return { tables, cellOf, markedAnchors }
+  return { tables, cellOf, markedAnchors, objects, lists }
 }
 
 /** 열어서 수치를 잰다(Han-Flow parser). 진단 code 개수, 문단·글자 수, 표 모양, Han-Flow 쪽 수 추정. */
@@ -165,7 +193,8 @@ async function measureHwpx(path, { withDocument = false } = {}) {
     characters: summary.nonWhitespaceCharacters,
     pages,
     diagnostics: codes,
-    tables: shape.tables.map((table) => ({ rows: table.rows, columns: table.columns }))
+    tables: shape.tables.map((table) => ({ rows: table.rows, columns: table.columns })),
+    objects: shape.objects
   }
   return withDocument ? { metrics, sourcePackage, document, shape } : { metrics }
 }
@@ -198,6 +227,24 @@ const caret = (context, offset) => ({
 
 const usableText = (context) => !context.emptyParagraph && !context.tableCaret && typeof context.text === 'string'
 
+const OBJECT_KINDS = new Set(['table', 'image', 'object'])
+/**
+ * 경계 합치기 시나리오(M1·M2)용 문단 종류: `empty`(`hp:t` 없는 빈 문단, 합성 anchor 하나), `empty-text`(빈 `hp:t` 하나만), `table`·`image`·`object`(표·그림·자리 표시 개체가 든
+ * 문단, 앞쪽 개체 종류), `text`(원문 `hp:t` 글자만, 빈 글자 아님), 그 밖(각주 목록 등)은 `other`.
+ */
+export function paragraphKind(paragraph) {
+  const content = paragraph.content
+  if (content.some((item) => item.type === 'note-list')) return 'other'
+  const texts = content.filter((item) => item.type === 'text' && item.sourceAnchor)
+  if (content.length === 1 && texts.length === 1 && EMPTY_ANCHOR.test(texts[0].sourceAnchor.textNodeId)) return 'empty'
+  if (content.length === 1 && texts.length === 1 && !SYNTHETIC_ANCHOR.test(texts[0].sourceAnchor.textNodeId) && texts[0].text === '') return 'empty-text'
+  const object = content.find((item) => item.type === 'table' || item.type === 'image' || item.type === 'object-placeholder')
+  if (object) return object.type === 'object-placeholder' ? 'object' : object.type
+  if (content.length && texts.length === content.length && texts.every((item) => !SYNTHETIC_ANCHOR.test(item.sourceAnchor.textNodeId)) &&
+    texts.some((item) => item.text.length)) return 'text'
+  return 'other'
+}
+
 /** 시나리오 후보(문서 순서, 앞쪽 우선). 각 후보는 { context, offset, table?, row? }. */
 function candidatesFor(scenarioId, contexts, shape) {
   const located = (context) => shape.cellOf.get(anchorKey(context.sectionPath, context.textNodeId))
@@ -219,6 +266,69 @@ function candidatesFor(scenarioId, contexts, shape) {
       ...objects.filter((context) => context.text.length < 3)
     ]
     return ordered.map((context) => ({ context, offset: context.text.length >= 3 ? 2 : context.text.length }))
+  }
+  const body = (context) => context.structure === 'TOP_LEVEL_TEXT' || context.structure === 'TABLE_CELL_TEXT'
+  // 본문 먼저, 그다음 표 셀(각각 문서 순서).
+  const topFirst = (items) => [...items.filter((item) => item.context.structure === 'TOP_LEVEL_TEXT'), ...items.filter((item) => item.context.structure !== 'TOP_LEVEL_TEXT')]
+  if (scenarioId === 'O2') {
+    return topFirst(contexts
+      .filter((context) => context.objectCaret && body(context) && unmarked(context) && !context.structureGate?.split)
+      .map((context) => ({ context, offset: 0, side: context.textNodeId.endsWith(':object-before') ? 'before' : 'after' })))
+  }
+  if (scenarioId === 'M1' || scenarioId === 'M2') {
+    const contextOf = new Map(contexts.map((context) => [anchorKey(context.sectionPath, context.textNodeId), context]))
+    const anchored = (item) => item.type === 'text' && item.sourceAnchor
+    const contextFor = (item) => contextOf.get(anchorKey(item.sourceAnchor.sectionPath, item.sourceAnchor.textNodeId))
+    const result = []
+    for (const list of shape.lists) {
+      const kinds = list.paragraphs.map(paragraphKind)
+      list.paragraphs.forEach((paragraph, index) => {
+        if (paragraph.marker) return
+        if (scenarioId === 'M1') {
+          if (kinds[index] !== 'empty' && kinds[index] !== 'empty-text') return
+          const context = contextFor(paragraph.content[0])
+          if (!context || context.structure !== list.structure) return
+          // Backspace(앞 문단 끝으로)를 먼저, 막혔으면 Delete(뒤 문단 맨 앞으로)를 쓴다.
+          const direction = index > 0 && !context.structureGate?.mergePrevious ? 'previous'
+            : index < list.paragraphs.length - 1 && !context.structureGate?.mergeNext ? 'next' : undefined
+          if (direction) result.push({ context, offset: 0, direction, emptyKind: kinds[index] })
+          return
+        }
+        const next = list.paragraphs[index + 1]
+        if (!next || next.marker) return
+        const [first, second] = [kinds[index], kinds[index + 1]]
+        if (first === 'text' && OBJECT_KINDS.has(second)) {
+          // 글자 문단 맨 끝 Delete.
+          const context = contextFor(paragraph.content.findLast(anchored))
+          if (context && context.structure === list.structure && !context.structureGate?.mergeNext) {
+            result.push({ context, offset: context.text.length, direction: 'next', neighbor: second })
+          }
+        } else if (OBJECT_KINDS.has(first) && second === 'text') {
+          // 글자 문단 맨 앞 Backspace.
+          const context = contextFor(next.content.find(anchored))
+          if (context && context.structure === list.structure && !context.structureGate?.mergePrevious) {
+            result.push({ context, offset: 0, direction: 'previous', neighbor: first })
+          }
+        }
+      })
+    }
+    // M1은 `hp:t` 없는 빈 문단(2026-12-14에 연 지우기)을 먼저, 그다음 빈 `hp:t` 문단(글자 문단 병합)을 쓴다.
+    if (scenarioId === 'M1') return ['empty', 'empty-text'].flatMap((kind) => topFirst(result.filter((candidate) => candidate.emptyKind === kind)))
+    return topFirst(result)
+  }
+  if (scenarioId === 'T5') {
+    const seen = new Set()
+    const result = []
+    for (const context of contexts) {
+      if (context.structure !== 'TABLE_CELL_TEXT' || !(context.emptyParagraph || context.objectCaret) || context.tableStructureEditable !== true) continue
+      const cell = located(context)
+      if (!cell || seen.has(cell.table) || shape.tables[cell.table].hasText) continue
+      seen.add(cell.table)
+      const table = shape.tables[cell.table]
+      const entry = table.cells.find((candidate) => candidate.row === cell.row && candidate.column === cell.column)
+      result.push({ context, offset: 0, table: cell.table, row: cell.row, entry, merged: table.merged })
+    }
+    return result
   }
   // 표 command: `hp:t`가 있는 셀 글자, 표마다 한 번(앞 셀부터). 병합 표(2단계 C3)는 병합이 선택 행·열에 걸치지 않는 셀만 열리므로
   // 첫 행·둘째 행 조건 없이 처음 열린 셀을 쓴다(T4는 2행 이상, 안쪽 표 없는 행).
@@ -253,6 +363,10 @@ function noCandidateReason(scenarioId, contexts, shape) {
     const objects = contexts.filter((context) => (context.objectParagraph || context.tableParagraph) && usableText(context))
     return objects.length ? '개체 든 문단에 Enter 열린 글자 자리 없음' : '글자와 개체가 함께 든 문단 없음'
   }
+  if (scenarioId === 'O2') return contexts.some((context) => context.objectCaret) ? 'Enter 열린 개체 caret 없음(번호 문단 제외)' : '개체만 든 문단 없음'
+  if (scenarioId === 'M1') return '지우기 열린 빈 문단 없음(번호 문단 제외)'
+  if (scenarioId === 'M2') return '합치기 열린 글자 문단·개체 문단 이웃 없음(번호 문단 제외)'
+  if (scenarioId === 'T5') return shape.tables.some((table) => !table.hasText) ? '행·열 편집 열린 글자 없는 표 없음' : '본문에 글자 없는 표 없음'
   if (!shape.tables.length) return '표 없음'
   if (scenarioId === 'T1') return cells.length ? 'Enter 열린 3글자 이상 셀 문단 없음' : '글자 있는 셀 없음'
   const open = cells.filter((context) => context.tableStructureEditable === true)
@@ -264,9 +378,37 @@ function noCandidateReason(scenarioId, contexts, shape) {
 
 /** capability 확인 → core plan → transaction. capability가 막으면 undefined, core가 거부하면 throw. */
 function applyScenario(scenarioId, sourcePackage, document, candidate) {
-  const { editingCapabilities, planSplitParagraph, planInsertTableRowAfter, planInsertTableColumnAfter, planDeleteTableRow, applyEditTransaction } = loadCore()
+  const { editingCapabilities, planSplitParagraph, planMergeParagraph, planInsertTableRowAfter, planInsertTableColumnAfter, planDeleteTableRow, applyEditTransaction } = loadCore()
   const selection = caret(candidate.context, candidate.offset)
   const capabilities = editingCapabilities(document, selection)
+  const transaction = (source, command, before, after, inputType, timestamp = 1) => applyEditTransaction(source, {
+    id: `stage2-${scenarioId}-${timestamp}`,
+    baseRevision: source.revision,
+    commands: [command],
+    selectionBefore: before,
+    selectionAfter: after,
+    inputType,
+    timestamp
+  })
+  if (scenarioId === 'M1' || scenarioId === 'M2') {
+    // 경계 병합은 앱처럼 caret 문단의 gate(`structureGate.mergePrevious|mergeNext`)로 연다.
+    const key = candidate.direction === 'previous' ? 'mergePrevious' : 'mergeNext'
+    const gate = capabilities.focus?.structureGate?.[key]
+    if (gate) return { blocked: gate }
+    const plan = planMergeParagraph(sourcePackage, selection, candidate.direction)
+    const result = transaction(sourcePackage, plan.command, selection, plan.selectionAfter,
+      candidate.direction === 'previous' ? 'deleteContentBackward' : 'deleteContentForward')
+    return { package: result.package }
+  }
+  if (scenarioId === 'O2') {
+    // 개체 caret: 첫 입력(새 `hp:t`)과 Enter를 연다. 입력 뒤 새 글자 끝 caret에서 다시 capability를 보고 Enter를 친다.
+    if (!capabilities.text.available) return { blocked: capabilities.text.reason ?? 'UNAVAILABLE' }
+    if (!capabilities.paragraphStructure.available) return { blocked: capabilities.paragraphStructure.reason ?? 'UNAVAILABLE' }
+    const typed = transaction(sourcePackage, {
+      type: 'replace-text', sectionPath: selection.sectionPath, textNodeId: candidate.context.textNodeId, from: 0, to: 0, insert: O2_INSERT
+    }, selection, caret(candidate.context, O2_INSERT.length), 'insertText')
+    return { pending: typed }
+  }
   const split = scenarioId === 'T1' || scenarioId === 'O1'
   const state = split ? capabilities.paragraphStructure : capabilities.tableStructure
   if (!state.available) return { blocked: state.reason ?? 'UNAVAILABLE' }
@@ -275,20 +417,31 @@ function applyScenario(scenarioId, sourcePackage, document, candidate) {
     O1: [planSplitParagraph, 'insertParagraph'],
     T2: [planInsertTableRowAfter, 'insertTableRowAfter'],
     T3: [planInsertTableColumnAfter, 'insertTableColumnAfter'],
-    T4: [planDeleteTableRow, 'deleteTableRow']
+    T4: [planDeleteTableRow, 'deleteTableRow'],
+    T5: [planInsertTableRowAfter, 'insertTableRowAfter']
   }
   const [planner, inputType] = plans[scenarioId]
   const plan = planner(sourcePackage, selection)
-  const result = applyEditTransaction(sourcePackage, {
-    id: `stage2-${scenarioId}`,
-    baseRevision: sourcePackage.revision,
+  return { package: transaction(sourcePackage, plan.command, selection, plan.selectionAfter, inputType).package }
+}
+
+/** O2 둘째 걸음: 입력한 문서를 다시 풀어 새 글자 끝 caret의 Enter capability를 보고 Enter를 친다. 막히면 throw(불일치). */
+async function finishObjectCaret(typed) {
+  const { decodeViewerDocument, editingCapabilities, planSplitParagraph, applyEditTransaction } = loadCore()
+  const selection = typed.selectionAfter
+  const document = await decodeViewerDocument(typed.package)
+  const state = editingCapabilities(document, selection).paragraphStructure
+  if (!state.available) throw new Error(`입력 뒤 Enter가 막힘: ${state.reason ?? 'UNAVAILABLE'}`)
+  const plan = planSplitParagraph(typed.package, selection)
+  return applyEditTransaction(typed.package, {
+    id: 'stage2-O2-2',
+    baseRevision: typed.package.revision,
     commands: [plan.command],
     selectionBefore: selection,
     selectionAfter: plan.selectionAfter,
-    inputType,
-    timestamp: 1
-  })
-  return { package: result.package }
+    inputType: 'insertParagraph',
+    timestamp: 2
+  }).package
 }
 
 /** Han-Flow 다시 열기 결과가 시나리오 기대와 맞는지. */
@@ -314,13 +467,14 @@ export function deleteRowExpectation(table, entry) {
 
 function expectationFor(scenario, start, candidate, shape) {
   const deleted = scenario.id === 'T4' ? deleteRowExpectation(shape.tables[candidate.table], candidate.entry) : undefined
-  const characterDelta = deleted ? deleted.characterDelta : scenario.characterDelta
+  const characterDelta = deleted ? deleted.characterDelta : scenario.id === 'O2' ? ink(O2_INSERT) : scenario.characterDelta
   // 한/글 글자 수 기대(TEXT 내보내기 기준, `hancomInk`). Han-Flow 다시 열기 기대(`characterDelta`)와 다를 때만 남긴다.
-  const hancomCharacterDelta = deleted ? deleted.hancomCharacterDelta : characterDelta
+  const hancomCharacterDelta = deleted ? deleted.hancomCharacterDelta : scenario.id === 'O2' ? hancomInk(O2_INSERT) : characterDelta
   return {
     characterDelta,
     ...(hancomCharacterDelta !== characterDelta ? { hancomCharacterDelta } : {}),
     ...(scenario.paragraphDelta !== undefined ? { paragraphDelta: scenario.paragraphDelta } : {}),
+    ...(scenario.objectsSame ? { objectsSame: true } : {}),
     ...(candidate.table !== undefined ? {
       table: candidate.table, rowDelta: deleted ? deleted.rowDelta : scenario.rowDelta, columnDelta: deleted ? deleted.columnDelta : scenario.columnDelta
     } : {}),
@@ -336,7 +490,9 @@ function checkReopen(scenario, start, after, expected) {
     diagnosticsSame: sameHistogram(start.diagnostics, after.diagnostics),
     characterDeltaOk: characterDelta === expected.characterDelta,
     paragraphDeltaOk: expected.paragraphDelta === undefined || paragraphDelta === expected.paragraphDelta,
-    tablesOk
+    tablesOk,
+    // 개체 수(표·그림·자리 표시 종류별)가 그대로여야 하는 편집(O2·M1·M2·T5).
+    objectsOk: !expected.objectsSame || sameHistogram(start.objects, after.objects)
   }
   return {
     ok: Object.values(checks).every(Boolean),
@@ -395,13 +551,15 @@ async function runDocument(input, outDirectory, startFrom, rhwpState) {
   const contexts = loadCore().listEditingAnchorContexts(opened.document)
   const scenarios = []
   for (const scenario of SCENARIOS) {
+    if (input.only && !input.only.includes(scenario.id)) continue
     const candidates = candidatesFor(scenario.id, contexts, opened.shape)
-    const row = { scenario: scenario.id, candidates: candidates.length, blocked: 0, mismatches: [] }
+    const row = { scenario: scenario.id, ...(input.synthetic ? { synthetic: true } : {}), candidates: candidates.length, blocked: 0, mismatches: [] }
     let chosen
     for (const candidate of candidates.slice(0, MAX_ATTEMPTS)) {
       let applied
       try {
         applied = applyScenario(scenario.id, opened.sourcePackage, opened.document, candidate)
+        if (applied.pending) applied = { package: await finishObjectCaret(applied.pending) }
       } catch (error) {
         // capability가 열었는데 core가 거부했다.
         row.mismatches.push({ stage: 'core', error: message(error) })
@@ -427,7 +585,13 @@ async function runDocument(input, outDirectory, startFrom, rhwpState) {
       ...(chosen.candidate.table !== undefined ? { table: chosen.candidate.table, row: chosen.candidate.row } : {}),
       ...(chosen.candidate.merged ? { mergedTable: true } : {}),
       ...(chosen.candidate.context.tableParagraph ? { tableParagraph: true } : {}),
-      ...(chosen.candidate.context.objectParagraph ? { objectParagraph: true } : {})
+      ...(chosen.candidate.context.objectParagraph ? { objectParagraph: true } : {}),
+      ...(chosen.candidate.side ? { side: chosen.candidate.side } : {}),
+      ...(chosen.candidate.direction ? { direction: chosen.candidate.direction } : {}),
+      ...(chosen.candidate.neighbor ? { neighbor: chosen.candidate.neighbor } : {}),
+      ...(chosen.candidate.emptyKind ? { emptyKind: chosen.candidate.emptyKind } : {}),
+      ...(chosen.candidate.context.emptyParagraph ? { emptyParagraph: true } : {}),
+      ...(chosen.candidate.context.objectCaret ? { objectCaret: true } : {})
     }
     try {
       await loadCore().saveHwpxAs(chosen.package, outPath, { overwrite: true })
@@ -440,7 +604,7 @@ async function runDocument(input, outDirectory, startFrom, rhwpState) {
       scenarios.push({ ...row, applicable: true, target, expected, error: message(error) })
     }
   }
-  return { id: input.id, origin, startPath, start, scenarios }
+  return { id: input.id, ...(input.synthetic ? { synthetic: true } : {}), origin, startPath, start, scenarios }
 }
 
 /**
@@ -497,12 +661,13 @@ async function checkWithHancom(documents) {
         hancom.paragraphDelta = shape.paragraphs - base.shape.paragraphs
         hancom.paragraphsOk = hancom.paragraphDelta === job.row.reopen.paragraphDelta
         hancom.tablesOk = tableChangeOk(base.shape.tables, shape.tables, job.row.expected.table, job.row.expected.rowDelta ?? 0, job.row.expected.columnDelta ?? 0)
+        if (job.row.expected.objectsSame) hancom.objectsOk = sameHistogram(base.shape.objects, shape.objects)
       } else {
         hancom.structureError = shape?.error ?? base.shape?.error ?? 'HANCOM_SAVE_FAILED'
       }
     }
     hancom.pass = hancom.opened && hancom.pagesOk && hancom.charactersOk && hancom.textSameAsStart !== false &&
-      hancom.paragraphsOk === true && hancom.tablesOk === true
+      hancom.paragraphsOk === true && hancom.tablesOk === true && hancom.objectsOk !== false
     job.row.hancom = hancom
   }
   return { jobs: jobs.length, elapsedMs }
@@ -519,7 +684,8 @@ export function summarize(documents) {
       reopenOk: applicable.filter((row) => row.reopen?.ok).length,
       mismatches: rows.reduce((sum, row) => sum + row.mismatches.length, 0),
       hancomChecked: applicable.filter((row) => row.hancom).length,
-      hancomPass: applicable.filter((row) => row.hancom?.pass).length
+      hancomPass: applicable.filter((row) => row.hancom?.pass).length,
+      ...(rows.some((row) => row.synthetic) ? { synthetic: rows.filter((row) => row.synthetic).length } : {})
     }
   }
   return summary
@@ -530,13 +696,13 @@ function reportLine(document, row, hancom) {
   if (!row.applicable) return `${document.id} ${row.scenario} 해당 없음(${row.reason}${row.mismatches.length ? `, 불일치 ${row.mismatches.length}` : ''})`
   if (row.error) return `${document.id} ${row.scenario} ${scenario.label} 실패: 저장·다시 열기 오류`
   const reopen = row.reopen
-  let line = `${document.id} ${row.scenario} ${scenario.label}${row.target?.mergedTable ? '(병합 표)' : ''} · Han-Flow 다시 열기 ${reopen.ok ? '통과' : '실패'}(문단 ${signed(reopen.paragraphDelta)}, 글자 ${signed(reopen.characterDelta)})`
+  let line = `${document.id} ${row.scenario} ${scenario.label}${row.target?.mergedTable ? '(병합 표)' : ''}${row.synthetic ? '(합성 문서)' : ''} · Han-Flow 다시 열기 ${reopen.ok ? '통과' : '실패'}(문단 ${signed(reopen.paragraphDelta)}, 글자 ${signed(reopen.characterDelta)})`
   if (hancom) {
     const h = row.hancom
     if (!h) line += ' · 한/글 확인 안 함'
     else if (!h.opened || h.pageDelta === undefined) line += ` · 한/글 ${h.pass ? '통과' : '실패'}(${h.reason ?? (h.opened ? '' : '열기 실패')})`
     else line += ` · 한/글 ${h.pass ? '통과' : '실패'}(쪽 ${signed(h.pageDelta)}, 글자 ${signed(h.characterDelta)}/${signed(h.expectedCharacterDelta)}` +
-      `${h.paragraphDelta !== undefined ? `, 문단 ${signed(h.paragraphDelta)}` : ''}${h.tablesOk === false ? ', 표 모양 다름' : ''}` +
+      `${h.paragraphDelta !== undefined ? `, 문단 ${signed(h.paragraphDelta)}` : ''}${h.tablesOk === false ? ', 표 모양 다름' : ''}${h.objectsOk === false ? ', 개체 수 다름' : ''}` +
       `${h.textSameAsStart === false ? ', 글 다름' : ''}${h.structureError ? ', 구조 확인 못 함' : ''})`
   }
   return line
@@ -589,6 +755,22 @@ async function main() {
     documents.push(result)
     if (result.error) console.log(`${input.id} 오류: ${result.error}`)
   }
+  // 실제 문서에 대상이 없으면 합성 문서로 그 시나리오만 한 번 돈다(보고서 `synthetic: true`).
+  for (const fallback of SYNTHETIC_FALLBACKS) {
+    if (documents.some((document) => !document.synthetic && document.scenarios?.some((row) => row.scenario === fallback.scenario && fallback.covered(row)))) continue
+    const syntheticDirectory = join(outDirectory, '_synthetic')
+    await mkdir(syntheticDirectory, { recursive: true })
+    const path = loadGenerator()[fallback.generator](syntheticDirectory, `${fallback.scenario}.hwpx`)
+    const input = { id: `SYN-${fallback.scenario}`, path, synthetic: true, only: [fallback.scenario] }
+    let result
+    try {
+      result = await runDocument(input, outDirectory, startFrom, rhwpState)
+    } catch (error) {
+      result = { id: input.id, synthetic: true, error: message(error) }
+    }
+    documents.push(result)
+    if (result.error) console.log(`${input.id} 오류: ${result.error}`)
+  }
   const dryMs = Math.round(performance.now() - started)
   const hancomRun = hancom ? await checkWithHancom(documents) : undefined
   const summary = summarize(documents)
@@ -615,7 +797,7 @@ async function main() {
   const reopenOk = totals.reduce((sum, value) => sum + value.reopenOk, 0)
   const mismatches = totals.reduce((sum, value) => sum + value.mismatches, 0)
   for (const [id, value] of Object.entries(summary)) {
-    console.log(`${id} 해당 ${value.applicable}/${value.documents} · 다시 열기 통과 ${value.reopenOk}/${value.applicable} · 불일치 ${value.mismatches}` +
+    console.log(`${id}${value.synthetic ? '(합성 문서)' : ''} 해당 ${value.applicable}/${value.documents} · 다시 열기 통과 ${value.reopenOk}/${value.applicable} · 불일치 ${value.mismatches}` +
       (hancom ? ` · 한/글 통과 ${value.hancomPass}/${value.hancomChecked}` : ''))
   }
   console.log(`Han-Flow 다시 열기 통과 ${reopenOk}/${applicable} · capability 불일치 ${mismatches} · 파일 만들기 ${(dryMs / 1000).toFixed(1)}초`)
