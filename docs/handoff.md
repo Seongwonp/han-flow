@@ -81,6 +81,21 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
 - 알려진 제한: [known_limitations.md](known_limitations.md). 지원 범위·검증 결과·개발 명령은 [project_status.md](project_status.md)
 - 변경 이력: [CHANGELOG.md](../CHANGELOG.md), 검증 기록: [verification_history.md](verification_history.md)
 
+### 2026-12-15 마지막 상태 (이어서 할 때 먼저 확인)
+
+- **2단계 AI 남은 일 셋을 끝냈다**(데스크탑, 2026-12-14~15). 실제 문서 12종: Enter **97.8%**(93.8%에서), 표 구조 **223/230(97.0%)**, text 99.6%,
+  글자 모양 97.4%, 문단 모양 91.3%, 불일치 0.
+  - `3c0784c` 수식·그림만 든 문단에 개체 앞·뒤 caret(입력·Enter, 개체 node는 그대로). 복구 기록 version 9. `NO_TEXT_OBJECT` 222 → 55.
+  - `2f77bc8` 빈 문단 Backspace·Delete, 그림·표·개체 문단과의 경계 합치기(둘째 문단의 run을 첫 문단 끝으로 옮김, 첫 문단 paraPr 유지).
+  - `50ca72d` 글자 없는 표는 빈 셀·개체 caret으로 행·열 편집. 복구 기록 version 10. 머리말·꼬리말 안 표 6은 읽기 전용 유지,
+    셀에 안쪽 표만 든 바깥 틀 표 1은 남음([알려진 제한](known_limitations.md)).
+  - `c12d399` 2단계 한/글 확인 스크립트에 O2·M1·M2·T5 시나리오. Han-Flow 쪽 다시 열기 84/84.
+- 로컬 verify:matrix(Windows) 세 변경 모두 통과, 전체 jest 1713 통과. CI: `3c0784c`·`2f77bc8` Linux·Windows 초록.
+- **남은 일**: 새 시나리오를 넣은 한/글 확인(`npm run corpus:stage2-hancom -- --out tests/fixtures/private/real/stage2_hancom_c5 --hancom`,
+  소유자가 "모두 허용"). 그다음 [다음 작업](next_steps.md) 0절의 남은 것(AI).
+- 데스크탑의 비공개 corpus는 2026-12-12에 임시 worktree junction을 지우다 비워졌고, 2026-12-14 노트북에서 받은 압축으로 되살렸다.
+  임시 폴더를 지우기 전에는 junction·symlink를 먼저 확인한다.
+
 ### 2026-12-13 마지막 상태 (이어서 할 때 먼저 확인)
 
 - **2단계(구조 편집) 두 목표 달성 뒤 병합이 걸친 표까지 끝났다**(2026-12-12, `20c27ce`). 실제 문서 12종(2026-12-13 다시 잼): 표 구조
