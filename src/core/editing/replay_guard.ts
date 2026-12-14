@@ -1,5 +1,5 @@
 import type { HwpxSourcePackage } from '../parser/source_package'
-import { parseEmptyParagraphAnchorId, parseTableCaretAnchorId } from './empty_paragraph_anchor'
+import { parseBesideCaretAnchorId, parseEmptyParagraphAnchorId } from './empty_paragraph_anchor'
 import { isNoteNumberControl, paragraphSplitAnalysis, paragraphStructureViolation } from './paragraph_structure'
 import { sourceParagraphStructureAccess } from './paragraph_patch'
 import { getSourceAttribute, nearestSourceAncestor, parseSourceTree, serializeSourceNode, type SourceElement, type SourceNode, type SourceTree } from './source_tree'
@@ -36,7 +36,7 @@ import type { EditCommand, EditTransaction } from './transaction'
  *   유일한 command여야 한다(planner의 표 transaction은 command 하나다). 이전 형식 `replace-table-fragment`는 복구 기록
  *   version 1과, version 1 기록을 복구해 이어 쓴 기록에서 읽는다.
  * - 글자 command(`replace-text`): 대상은 그 command section의 `hp:t` anchor(`#hp:t:N`), 빈 문단 합성 anchor(`#hp:p:N:empty`),
- *   표 앞·뒤 합성 anchor(`#hp:p:N:table-before|after`) 가운데 하나여야 하고, 범위는 0 이상 정수(`from <= to`), 입력은 문자열이다.
+ *   표·개체 앞·뒤 합성 anchor(`#hp:p:N:table-before|after`, `#hp:p:N:object-before|after`) 가운데 하나여야 하고, 범위는 0 이상 정수(`from <= to`), 입력은 문자열이다.
  *   inverse 전용 option(`restoreSelfClosingTag`·`insertSource`·`removeCreatedText`)은 live 편집의 forward command에 없으므로
  *   받지 않는다. 각주·미주·머리말·꼬리말·글상자·메모 글자도 같은 `#hp:t:N` anchor라 같은 규칙을 탄다. 대상 anchor가 실제로 있는지는
  *   적용할 때 편집 코어가 다시 본다.
@@ -243,7 +243,7 @@ function isTextAnchorOf(sectionPath: string, textNodeId: string): boolean {
     const ordinal = Number(textNodeId.slice(prefix.length))
     return Number.isSafeInteger(ordinal) && ordinal >= 0 && `${prefix}${ordinal}` === textNodeId
   }
-  const synthetic = parseEmptyParagraphAnchorId(textNodeId) ?? parseTableCaretAnchorId(textNodeId)
+  const synthetic = parseEmptyParagraphAnchorId(textNodeId) ?? parseBesideCaretAnchorId(textNodeId)
   return synthetic?.sectionPath === sectionPath
 }
 

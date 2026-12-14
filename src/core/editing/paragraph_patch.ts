@@ -10,7 +10,7 @@ import {
   invalidateHwpxTextIndex,
   listHwpxTextAnchors,
   locateHwpxEmptyParagraph,
-  locateHwpxTableCaret,
+  locateHwpxBesideCaret,
   locateHwpxTextElement,
   splitHwpxTextContent
 } from './text_patch'
@@ -23,7 +23,14 @@ import {
   ParagraphStructureAccess,
   paragraphStructureViolation
 } from './paragraph_structure'
-import { emptyParagraphAnchorId, parseEmptyParagraphAnchorId, parseTableCaretAnchorId, tableCaretAnchorId } from './empty_paragraph_anchor'
+import {
+  besideCaretAnchorId,
+  emptyParagraphAnchorId,
+  objectCaretAnchorId,
+  parseBesideCaretAnchorId,
+  parseEmptyParagraphAnchorId,
+  tableCaretAnchorId
+} from './empty_paragraph_anchor'
 import { putPackageTrees, takePackageTrees, withSerializedTree } from './package_trees'
 import {
   elementCloseTag,
@@ -336,7 +343,7 @@ export function planSplitParagraph(
   if (normalized.start.textNodeId !== normalized.end.textNodeId) {
     throw new HwpxEditConflictError('여러 run에 걸친 선택은 아직 문단 나눔을 지원하지 않습니다.')
   }
-  if (parseEmptyParagraphAnchorId(normalized.start.textNodeId) || parseTableCaretAnchorId(normalized.start.textNodeId)) {
+  if (parseEmptyParagraphAnchorId(normalized.start.textNodeId) || parseBesideCaretAnchorId(normalized.start.textNodeId)) {
     return planSyntheticSplit(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   }
   const context = locateParagraph(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
@@ -422,6 +429,8 @@ function newEmptyParagraph(tree: SourceTree, source: SourceElement, charPrIDRef:
  * - 표 뒤 caret(`table-after`): 표 문단 뒤에 빈 문단을 넣고 caret을 그리로 옮긴다.
  * - 표 앞 caret(`table-before`): 표 문단 앞에 빈 문단을 넣고 caret은 표 앞에 둔다. 구역·쪽 정의가 든 표 문단은 그 정의가 첫 문단에
  *   남아야 하므로 막는다.
+ * - 개체 뒤·앞 caret(`object-after`·`object-before`, 수식·그림만 든 본문·표 셀 문단): 표와 같다. 개체 문단은 바이트 그대로 두고
+ *   (개체를 쪼개거나 옮기지 않는다) 뒤나 앞에 빈 문단을 넣는다. 앞에 넣으면 caret은 다시 개체 앞에 둔다(한/글과 같다).
  * 새 문단은 `hp:t`를 만들지 않으므로 글자 anchor 번호는 바뀌지 않는다.
  */
 function planSyntheticSplit(sourcePackage: HwpxSourcePackage, sectionPath: string, textNodeId: string): SplitParagraphPlan {
@@ -429,31 +438,36 @@ function planSyntheticSplit(sourcePackage: HwpxSourcePackage, sectionPath: strin
   let paragraph: SourceElement
   let charPrIDRef: string | undefined
   let before = false
+  let kind: 'table' | 'object' = 'table'
   if (parseEmptyParagraphAnchorId(textNodeId)) {
     const located = locateHwpxEmptyParagraph(sourcePackage, sectionPath, textNodeId)
     if (!located) throw new HwpxEditConflictError(`문단 anchor를 찾을 수 없습니다: ${textNodeId}`)
     ;({ tree, paragraph } = located)
     charPrIDRef = located.run ? getSourceAttribute(tree, located.run, 'charPrIDRef') ?? '0' : undefined
   } else {
-    const located = locateHwpxTableCaret(sourcePackage, sectionPath, textNodeId)
+    const located = locateHwpxBesideCaret(sourcePackage, sectionPath, textNodeId)
     if (!located) throw new HwpxEditConflictError(`문단 anchor를 찾을 수 없습니다: ${textNodeId}`)
     ;({ tree, paragraph } = located)
+    kind = located.target.kind
     const analysis = paragraphSplitAnalysis<SourceNode>(paragraph, sourceParagraphStructureAccess(tree))
     if (analysis.violation) throw new HwpxEditConflictError(analysis.violation.message)
-    before = located.target.before && parseTableCaretAnchorId(textNodeId)!.side === 'before'
+    before = located.side === 'before'
     if (before && analysis.stayLeft) {
-      throw new HwpxEditConflictError('구역·쪽 설정이 든 표 문단 앞에는 아직 빈 문단을 넣을 수 없습니다.')
+      throw new HwpxEditConflictError(kind === 'table'
+        ? '구역·쪽 설정이 든 표 문단 앞에는 아직 빈 문단을 넣을 수 없습니다.'
+        : '구역·쪽 설정이 든 개체 문단 앞에는 아직 빈 문단을 넣을 수 없습니다.')
     }
-    charPrIDRef = getSourceAttribute(tree, located.target.run, 'charPrIDRef') ?? '0'
+    // 새 빈 문단은 caret 쪽 개체 run의 글자 모양을 쓴다(앞이면 첫 개체 run, 뒤면 마지막 개체 run).
+    charPrIDRef = getSourceAttribute(tree, before ? located.target.run : located.target.lastRun, 'charPrIDRef') ?? '0'
   }
   assertStructureScope(paragraph)
   const ordinal = paragraphOrdinal(tree, paragraph)
   const original = serializeSourceNode(tree, paragraph)
   const inserted = newEmptyParagraph(tree, paragraph, charPrIDRef)
-  // 새 빈 문단의 순서 번호: 앞에 넣으면 원래 문단 번호, 뒤에 넣으면 원래 문단과 그 안 문단(머리말 등) 다음 번호.
+  // 새 빈 문단의 순서 번호: 앞에 넣으면 원래 문단 번호, 뒤에 넣으면 원래 문단과 그 안 문단(머리말·글상자 등) 다음 번호.
   const nested = findDescendantSourceElements(paragraph, 'hp:p').length
   const caret = before
-    ? tableCaretAnchorId(sectionPath, ordinal + 1, 'before')
+    ? besideCaretAnchorId(sectionPath, ordinal + 1, 'before', kind)
     : emptyParagraphAnchorId(sectionPath, ordinal + 1 + nested)
   return {
     command: {
@@ -663,10 +677,10 @@ export function planReplaceParagraphSelection(
 }
 
 function isSyntheticLocator(textNodeId: string): boolean {
-  return parseEmptyParagraphAnchorId(textNodeId) !== undefined || parseTableCaretAnchorId(textNodeId) !== undefined
+  return parseEmptyParagraphAnchorId(textNodeId) !== undefined || parseBesideCaretAnchorId(textNodeId) !== undefined
 }
 
-/** 빈 문단·표 앞뒤 합성 anchor가 가리키는 문단(문단 구조 command를 받는 자리여야 한다). */
+/** 빈 문단·표/개체 앞뒤 합성 anchor가 가리키는 문단(문단 구조 command를 받는 자리여야 한다). */
 function locateSyntheticParagraph(
   sourcePackage: HwpxSourcePackage,
   sectionPath: string,
@@ -675,22 +689,24 @@ function locateSyntheticParagraph(
   listHwpxTextAnchors(sourcePackage, sectionPath)
   const located = parseEmptyParagraphAnchorId(textNodeId)
     ? locateHwpxEmptyParagraph(sourcePackage, sectionPath, textNodeId)
-    : locateHwpxTableCaret(sourcePackage, sectionPath, textNodeId)
+    : locateHwpxBesideCaret(sourcePackage, sectionPath, textNodeId)
   if (!located) throw new HwpxEditConflictError(`문단 anchor를 찾을 수 없습니다: ${textNodeId}`)
   assertStructureScope(located.paragraph)
   return { tree: located.tree, paragraph: located.paragraph }
 }
 
 /**
- * 문단을 가리키는 locator: 빈 문단이면 빈 문단 합성 anchor, 표 문단이면 표 앞(없으면 뒤) 합성 anchor, 아니면 첫 run 직속 `hp:t`
- * anchor. 합성 anchor locator command의 inverse가 쓴다.
+ * 문단을 가리키는 locator: 빈 문단이면 빈 문단 합성 anchor, 표·개체 문단이면 그 앞(없으면 뒤) 합성 anchor, 아니면 첫 run 직속
+ * `hp:t` anchor. 합성 anchor locator command의 inverse가 쓴다.
  */
 function paragraphLocator(sourcePackage: HwpxSourcePackage, sectionPath: string, tree: SourceTree, paragraph: SourceElement): string {
   const ordinal = paragraphOrdinal(tree, paragraph)
   const candidates = [
     emptyParagraphAnchorId(sectionPath, ordinal),
     tableCaretAnchorId(sectionPath, ordinal, 'before'),
-    tableCaretAnchorId(sectionPath, ordinal, 'after')
+    tableCaretAnchorId(sectionPath, ordinal, 'after'),
+    objectCaretAnchorId(sectionPath, ordinal, 'before'),
+    objectCaretAnchorId(sectionPath, ordinal, 'after')
   ]
   for (const candidate of candidates) {
     try {

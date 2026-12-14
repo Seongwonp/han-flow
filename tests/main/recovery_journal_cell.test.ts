@@ -55,7 +55,7 @@ describe('표 셀 문단 구조 편집의 복구 기록', () => {
     const header = createRecoveryJournalHeader(source, { size: 1, mtimeMs: 1, sha256: 'a'.repeat(64) }, 'test')
     const decoded = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(header), ...entries.map(encodeRecoveryRecord)]))
     expect(decoded.header.version).toBe(RECOVERY_JOURNAL_VERSION)
-    expect(RECOVERY_JOURNAL_VERSION).toBe(8)
+    expect(RECOVERY_JOURNAL_VERSION).toBe(9)
     // replay 검사는 셀 종류를 따로 보지 않는다(fragment 모양이 본문·일반 셀과 같다).
     for (const transaction of commits) expect(() => assertReplayableTransaction(transaction)).not.toThrow()
 

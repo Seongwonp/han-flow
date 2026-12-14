@@ -1,6 +1,6 @@
 import type { ViewerDocument } from '../document/viewer_document'
 import type { HwpxSourcePackage } from '../parser/source_package'
-import { isEmptyParagraphAnchorId, isTableCaretAnchorId } from './empty_paragraph_anchor'
+import { isSyntheticCaretAnchorId } from './empty_paragraph_anchor'
 import { listEditingAnchorContexts } from './editing_capability'
 import { PARAGRAPH_RUN_CONTENT } from './paragraph_structure'
 import { createEditorSelection, EditorSelection } from './selection'
@@ -54,11 +54,11 @@ export function assertFindQuery(query: unknown): asserts query is string {
   }
 }
 
-/** 편집 가능한(입력 칸이 있는) 실제 `hp:t` anchor id. 빈 문단·표 앞뒤 합성 anchor는 글자가 없으므로 뺀다. */
+/** 편집 가능한(입력 칸이 있는) 실제 `hp:t` anchor id. 빈 문단·표·개체 앞뒤 합성 anchor는 글자가 없으므로 뺀다. */
 export function editableTextNodeIds(document: ViewerDocument): Set<string> {
   const ids = new Set<string>()
   for (const context of listEditingAnchorContexts(document)) {
-    if (isEmptyParagraphAnchorId(context.textNodeId) || isTableCaretAnchorId(context.textNodeId)) continue
+    if (isSyntheticCaretAnchorId(context.textNodeId)) continue
     ids.add(context.textNodeId)
   }
   return ids

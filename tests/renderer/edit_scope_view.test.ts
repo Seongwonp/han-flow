@@ -10,7 +10,7 @@ import { decodeViewerDocument } from '../../src/core/parser/viewer_decoder'
 import { FootnoteAreaView, HeaderFooterView, NoteListView, ObjectPlaceholderView, objectTextEditing, ParagraphView, sublistParagraphEditing, TextBoxView } from '../../src/renderer/src/App'
 import { sectionFootnoteSettings } from '../../src/core/layout/footnote_layout'
 import { paginateViewerDocument } from '../../src/core/layout/pagination'
-import { createEditScopeHwpx, createObjectParagraphHwpx, createSublistEditHwpx, OBJECT_PARAGRAPH_TEXTS, SUBLIST_EDIT_TEXTS } from '../fixtures/public/create_synthetic_hwpx'
+import { createEditScopeHwpx, createObjectOnlyParagraphHwpx, createObjectParagraphHwpx, createSublistEditHwpx, OBJECT_PARAGRAPH_TEXTS, SUBLIST_EDIT_TEXTS } from '../fixtures/public/create_synthetic_hwpx'
 
 const noop = () => undefined
 
@@ -235,5 +235,47 @@ describe('표·그림이 든 문단의 글자 입력 칸(S1)', () => {
     for (const surface of objectSurfaces) expect(contexts.find((context) => context.textNodeId === surface.id)!.rangeScope).toBe(surface.scope)
     expect(count(markup, 'aria-label="HWPX 표 앞뒤 글자 편집"')).toBe(4)
     expect(count(markup, 'aria-label="HWPX 그림 옆 글자 편집"')).toBe(1)
+  })
+})
+
+describe('수식·그림만 든 문단의 개체 앞·뒤 caret 화면', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'han-flow-object-caret-view-'))
+  let document: ViewerDocument
+  beforeAll(async () => {
+    document = await decodeViewerDocument(await HwpxSourcePackage.open(createObjectOnlyParagraphHwpx(directory)))
+  })
+  afterAll(() => rmSync(directory, { recursive: true, force: true }))
+
+  test.each([[1, '<math'], [3, '<img']])('문단 %s는 편집 중 개체 앞·뒤에 좁은 입력 칸을 그리고 범위 scope가 capability와 같다', (ordinal, objectTag) => {
+    const paragraph = document.sections[0].blocks[ordinal]
+    const markup = render(createElement(ParagraphView, { paragraph, document, editing: pageEditing({ allowObjectParagraph: true }) as any }))
+    expect(count(markup, 'viewer-object-caret viewer-object-caret-before')).toBe(1)
+    expect(count(markup, 'viewer-object-caret viewer-object-caret-after')).toBe(1)
+    const surfaces = Array.from(markup.matchAll(/data-source-text-node-id="([^"]+)"[^>]*data-editor-range-scope="([^"]+)"|data-editor-range-scope="([^"]+)"[^>]*data-source-text-node-id="([^"]+)"/g))
+      .map((match) => ({ id: match[1] ?? match[4], scope: match[2] ?? match[3] }))
+    expect(surfaces.map((surface) => surface.id)).toEqual([
+      `Contents/section0.xml#hp:p:${ordinal}:object-before`,
+      `Contents/section0.xml#hp:p:${ordinal}:object-after`
+    ])
+    const contexts = listEditingAnchorContexts(document)
+    for (const surface of surfaces) expect(contexts.find((context) => context.textNodeId === surface.id)!.rangeScope).toBe(surface.scope)
+    // 앞 칸은 개체보다 먼저, 뒤 칸은 개체 뒤에 온다.
+    const object = markup.indexOf(objectTag)
+    expect(object).toBeGreaterThan(-1)
+    expect(markup.indexOf('viewer-object-caret-before')).toBeLessThan(object)
+    expect(markup.indexOf('viewer-object-caret-after')).toBeGreaterThan(object)
+  })
+
+  test('편집하지 않는 화면(보기·측정)에는 개체 caret 칸이 없다', () => {
+    for (const ordinal of [1, 3]) {
+      const paragraph = document.sections[0].blocks[ordinal]
+      for (const markup of [
+        render(createElement(ParagraphView, { paragraph, document })),
+        render(createElement(ParagraphView, { paragraph, document, measurable: true, editing: pageEditing({ allowObjectParagraph: true }) as any }))
+      ]) {
+        expect(markup).not.toContain('viewer-object-caret')
+        expect(markup).not.toContain('viewer-editable-text')
+      }
+    }
   })
 })

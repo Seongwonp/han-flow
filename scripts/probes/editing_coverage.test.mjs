@@ -39,10 +39,8 @@ const COUNT_KEYS = [
 // `PARAGRAPH_HAS_OBJECT`, 글자와 안쪽 표가 든 셀 문단은 `capability: TABLE_PARAGRAPH`, 표만 든 본문 문단 7개는 `TABLE_PARAGRAPH`,
 // run만 있는 빈 셀 문단은 `EMPTY_PARAGRAPH`, 수식만 든 셀 문단은 `NO_TEXT_OBJECT`다.
 // 2단계 B부터 머리 문단(구역 정의 뒤 글자)·표만 든 문단 7개(표 뒤 caret)·글자와 안쪽 표가 든 셀 문단·빈 셀 문단도 Enter를 받는다.
-// 글자 칸도 합성 caret도 없는 수식만 든 셀 문단 하나만 남는다.
-const CELL_FIXTURE_REASONS = {
-  NO_TEXT_OBJECT: 1
-}
+// 2단계 개체 caret(2026-12-14)부터 수식만 든 셀 문단도 개체 앞·뒤 합성 caret으로 Enter를 받아 거부가 없다.
+const CELL_FIXTURE_REASONS = {}
 // 행·열 추가는 셀 내용(2단계 C1)·표 깊이(C2)와 상관없이 표 geometry로 정한다: 일반·안쪽 표가 든 표·안쪽 표·여러 run·빈 문단·
 // 수식 문단 표 6개가 받는다. 병합 표·머리글 셀만 있는 표는 capability가 셀을 열지 않는다(`NO_SAFE_CELL_SELECTION:<이유>`).
 const CELL_FIXTURE_TABLES = { row: 6, column: 6, both: 6 }
@@ -226,8 +224,10 @@ test('편집 coverage는 Enter 셀 gate 하위 사유·글자 없는 문단·행
     assert.equal(Object.values(reasons).reduce((sum, value) => sum + value, 0), metrics.paragraphs - metrics.paragraphStructureEditable)
     assert.equal(metrics.paragraphStructureMismatch, 0)
     // 일반 셀 2 + 셀 gate가 풀린 셀 문단 6(안쪽 표·병합·머리글·여러 run·빈 문단 옆·수식 문단 옆) + 2단계 B: 머리 문단 1, 표만 든
-    // 문단 7, 글자와 안쪽 표가 든 셀 문단 1, 빈 셀 문단 1
-    assert.equal(metrics.paragraphStructureEditable, 18)
+    // 문단 7, 글자와 안쪽 표가 든 셀 문단 1, 빈 셀 문단 1 + 개체 caret: 수식만 든 셀 문단 1
+    assert.equal(metrics.paragraphStructureEditable, 19)
+    assert.deepEqual({ anchors: metrics.objectCaretAnchors, editable: metrics.objectCaretEditable }, { anchors: 2, editable: 2 })
+    assert.deepEqual(metrics.rejectionReasons.objectCaret, {})
     assert.equal(metrics.tables, 8)
     assert.deepEqual(
       { row: metrics.tableRowEditable, column: metrics.tableColumnEditable, both: metrics.tableStructureEditable },

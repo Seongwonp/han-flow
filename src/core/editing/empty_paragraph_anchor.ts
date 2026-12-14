@@ -42,34 +42,66 @@ export function isEmptyParagraphAnchorId(textNodeId: string | undefined): boolea
 }
 
 /**
- * 표만 든 최상위 문단의 표 앞·뒤 합성 caret anchor `${sectionPath}#hp:p:${paragraphOrdinal}:table-before|table-after`
- * (`table_caret.ts`). 빈 문단 anchor처럼 글자가 없는 caret 하나이고, 첫 입력이 표 run 안 표 앞(또는 뒤)에 `hp:t`를 만든다.
+ * 개체 옆 합성 caret anchor(`table_caret.ts`). 빈 문단 anchor처럼 글자가 없는 caret 하나이고, 첫 입력이 개체가 든 run 안
+ * 개체 앞(또는 뒤)에 `hp:t`를 만든다. 개체는 쪼개거나 옮기지 않는다.
+ * - 표: 표만 든 최상위 문단의 표 앞·뒤 `${sectionPath}#hp:p:${paragraphOrdinal}:table-before|table-after`
+ * - 개체(2단계, 2026-12-14): 글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀 문단의 첫 개체 앞·마지막 개체 뒤
+ *   `${sectionPath}#hp:p:${paragraphOrdinal}:object-before|object-after`
  */
-const TABLE_CARET_ANCHOR = /^(.*)#hp:p:(0|[1-9]\d*):table-(before|after)$/
+const BESIDE_CARET_ANCHOR = /^(.*)#hp:p:(0|[1-9]\d*):(table|object)-(before|after)$/
 
 export type TableCaretSide = 'before' | 'after'
+/** 개체 옆 caret 종류: 표(`table`) 또는 표가 아닌 개체(`object`). */
+export type BesideCaretKind = 'table' | 'object'
 
-export function tableCaretAnchorId(sectionPath: string, paragraphOrdinal: number, side: TableCaretSide): string {
-  return `${sectionPath}#hp:p:${paragraphOrdinal}:table-${side}`
+export function besideCaretAnchorId(sectionPath: string, paragraphOrdinal: number, side: TableCaretSide, kind: BesideCaretKind): string {
+  return `${sectionPath}#hp:p:${paragraphOrdinal}:${kind}-${side}`
 }
 
-/** 표 앞·뒤 합성 anchor id를 읽는다. 형식이 다르면 undefined. */
-export function parseTableCaretAnchorId(
+export function tableCaretAnchorId(sectionPath: string, paragraphOrdinal: number, side: TableCaretSide): string {
+  return besideCaretAnchorId(sectionPath, paragraphOrdinal, side, 'table')
+}
+
+export function objectCaretAnchorId(sectionPath: string, paragraphOrdinal: number, side: TableCaretSide): string {
+  return besideCaretAnchorId(sectionPath, paragraphOrdinal, side, 'object')
+}
+
+/** 개체 옆(표·개체) 합성 anchor id를 읽는다. 형식이 다르면 undefined. */
+export function parseBesideCaretAnchorId(
   textNodeId: string
-): { sectionPath: string; paragraphOrdinal: number; side: TableCaretSide } | undefined {
-  const match = TABLE_CARET_ANCHOR.exec(textNodeId)
+): { sectionPath: string; paragraphOrdinal: number; side: TableCaretSide; kind: BesideCaretKind } | undefined {
+  const match = BESIDE_CARET_ANCHOR.exec(textNodeId)
   if (!match) return undefined
   const paragraphOrdinal = Number(match[2])
   return Number.isSafeInteger(paragraphOrdinal)
-    ? { sectionPath: match[1], paragraphOrdinal, side: match[3] as TableCaretSide }
+    ? { sectionPath: match[1], paragraphOrdinal, side: match[4] as TableCaretSide, kind: match[3] as BesideCaretKind }
     : undefined
+}
+
+/** 표 앞·뒤 합성 anchor id를 읽는다. 형식이 다르거나 개체 caret이면 undefined. */
+export function parseTableCaretAnchorId(
+  textNodeId: string
+): { sectionPath: string; paragraphOrdinal: number; side: TableCaretSide } | undefined {
+  const parsed = parseBesideCaretAnchorId(textNodeId)
+  if (!parsed || parsed.kind !== 'table') return undefined
+  return { sectionPath: parsed.sectionPath, paragraphOrdinal: parsed.paragraphOrdinal, side: parsed.side }
 }
 
 export function isTableCaretAnchorId(textNodeId: string | undefined): boolean {
   return textNodeId !== undefined && parseTableCaretAnchorId(textNodeId) !== undefined
 }
 
-/** 글자 칸 없이 caret만 있는 합성 anchor(빈 문단·표 앞뒤)인지. 이런 anchor는 0 위치 caret과 첫 입력만 받는다. */
+/** 수식·그림 같은 개체만 든 문단의 개체 앞·뒤 합성 anchor인지(표 caret은 아니다). */
+export function isObjectCaretAnchorId(textNodeId: string | undefined): boolean {
+  return textNodeId !== undefined && parseBesideCaretAnchorId(textNodeId)?.kind === 'object'
+}
+
+/** 표·개체 옆 합성 anchor인지. */
+export function isBesideCaretAnchorId(textNodeId: string | undefined): boolean {
+  return textNodeId !== undefined && parseBesideCaretAnchorId(textNodeId) !== undefined
+}
+
+/** 글자 칸 없이 caret만 있는 합성 anchor(빈 문단·표 앞뒤·개체 앞뒤)인지. 이런 anchor는 0 위치 caret과 첫 입력만 받는다. */
 export function isSyntheticCaretAnchorId(textNodeId: string | undefined): boolean {
-  return isEmptyParagraphAnchorId(textNodeId) || isTableCaretAnchorId(textNodeId)
+  return isEmptyParagraphAnchorId(textNodeId) || isBesideCaretAnchorId(textNodeId)
 }

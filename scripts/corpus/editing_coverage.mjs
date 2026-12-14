@@ -40,9 +40,9 @@ function loadEditingCore() {
     decodeViewerDocument: loadTypeScriptModule('src/core/parser/viewer_decoder.ts').decodeViewerDocument,
     ...loadTypeScriptModule('src/core/editing/editing_capability.ts'),
     ...pick(loadTypeScriptModule('src/core/editing/text_patch.ts'), [
-      'listHwpxTextAnchors', 'listHwpxEmptyParagraphAnchors', 'listHwpxTableCaretAnchors', 'applyReplaceTextCommand'
+      'listHwpxTextAnchors', 'listHwpxEmptyParagraphAnchors', 'listHwpxTableCaretAnchors', 'listHwpxObjectCaretAnchors', 'applyReplaceTextCommand'
     ]),
-    ...pick(loadTypeScriptModule('src/core/editing/empty_paragraph_anchor.ts'), ['emptyParagraphAnchorId', 'tableCaretAnchorId']),
+    ...pick(loadTypeScriptModule('src/core/editing/empty_paragraph_anchor.ts'), ['emptyParagraphAnchorId', 'tableCaretAnchorId', 'objectCaretAnchorId']),
     ...loadTypeScriptModule('src/core/editing/style_patch.ts'),
     applyCellStyleCommand: loadTypeScriptModule('src/core/editing/cell_style_patch.ts').applyCellStyleCommand,
     ...loadTypeScriptModule('src/core/editing/table_patch.ts'),
@@ -253,7 +253,7 @@ function anchoredIds(document) {
 }
 
 function emptyRejections() {
-  return { anchor: {}, text: {}, charStyle: {}, paraStyle: {}, paragraphStructure: {}, noteInsert: {}, tableCell: {}, tableStructure: {}, tableCaret: {} }
+  return { anchor: {}, text: {}, charStyle: {}, paraStyle: {}, paragraphStructure: {}, noteInsert: {}, tableCell: {}, tableStructure: {}, tableCaret: {}, objectCaret: {} }
 }
 
 function count(histogram, key, amount = 1) {
@@ -378,21 +378,26 @@ export async function measureEditingCoverage(path) {
     tableStructureMismatch: 0,
     tableCaretAnchors: 0,
     tableCaretEditable: 0,
+    objectCaretAnchors: 0,
+    objectCaretEditable: 0,
     characters: 0,
     editableCharacters: 0
   }
 
-  // 0) 표만 든 본문 문단의 표 앞·뒤 합성 caret(2026-10-14): capability가 text를 열고 첫 입력 dry-run이 통과하면 편집 가능이다.
+  // 0) 표만 든 본문 문단의 표 앞·뒤 합성 caret(2026-10-14)과 수식·그림 같은 개체만 든 본문·표 셀 문단의 개체 앞·뒤 합성 caret
+  //    (2026-12-14): capability가 text를 열고 첫 입력 dry-run이 통과하면 편집 가능이다. 두 종류는 따로 센다(`tableCaret*`·`objectCaret*`).
   const tableCaretEditable = new Set()
-  for (const sectionPath of index.sectionPaths) {
+  for (const sectionPath of index.sectionPaths) for (const kind of ['table', 'object']) {
     let carets
     try {
-      carets = core.listHwpxTableCaretAnchors(sourcePackage, sectionPath)
+      carets = kind === 'table'
+        ? core.listHwpxTableCaretAnchors(sourcePackage, sectionPath)
+        : core.listHwpxObjectCaretAnchors(sourcePackage, sectionPath)
     } catch {
       carets = []
     }
     for (const caret of carets) {
-      metrics.tableCaretAnchors += 1
+      metrics[`${kind}CaretAnchors`] += 1
       const capabilities = core.editingCapabilities(sectionViews.get(sectionPath), collapsed(sectionPath, caret.textNodeId))
       const reason = !anchored.has(caret.textNodeId)
         ? 'DECODER_NO_SOURCE_ANCHOR'
@@ -407,9 +412,9 @@ export async function measureEditingCoverage(path) {
               to: 0,
               insert: '가'
             }))
-      if (reason) count(rejections.tableCaret, reason)
+      if (reason) count(rejections[`${kind}Caret`], reason)
       else {
-        metrics.tableCaretEditable += 1
+        metrics[`${kind}CaretEditable`] += 1
         tableCaretEditable.add(caret.textNodeId)
       }
     }
@@ -489,6 +494,8 @@ export async function measureEditingCoverage(path) {
     return emptyAnchorCache.get(sectionPath)
   }
   const emptyEditable = new Set()
+  // 표·개체 앞·뒤 합성 caret이 첫 입력을 받는 글자 없는 문단(표 셀 글자 편집 판정에 쓴다).
+  const caretEditable = new Set()
   const emptyParagraphReason = (paragraph, id) => {
     if (!id || !anchored.has(id) || !emptyAnchors(paragraph.sectionPath).has(id)) return { reason: 'NO_TEXT_NODE' }
     const capabilities = core.editingCapabilities(sectionViews.get(paragraph.sectionPath), collapsed(paragraph.sectionPath, id))
@@ -515,14 +522,20 @@ export async function measureEditingCoverage(path) {
     const target = ownRuns.find((run) => runState.get(run.textNodeId).textEditable)
     let reason
     const ordinal = paragraph.node.sourceParagraphOrdinal
-    const tableCaret = !ownRuns.length && ordinal !== undefined
-      ? ['before', 'after'].map((side) => core.tableCaretAnchorId(paragraph.sectionPath, ordinal, side)).find((id) => tableCaretEditable.has(id))
-      : undefined
-    if (tableCaret) {
-      // 표만 든 문단: 표 앞·뒤 caret이 첫 입력을 받는다. 문단 모양은 글자를 넣은 뒤에 연다.
+    // 표·개체 앞·뒤 합성 caret 가운데 편집 가능한 것(뒤 caret 먼저). 표 문단과 개체 문단은 겹치지 않는다.
+    const besideCarets = !ownRuns.length && ordinal !== undefined
+      ? ['after', 'before'].flatMap((side) => [
+          core.tableCaretAnchorId(paragraph.sectionPath, ordinal, side),
+          core.objectCaretAnchorId(paragraph.sectionPath, ordinal, side)
+        ]).filter((id) => tableCaretEditable.has(id))
+      : []
+    const tableCaret = besideCarets.find((id) => id.endsWith(':table-before') || id.endsWith(':table-after'))
+    if (besideCarets.length) {
+      // 표만 든 문단·개체만 든 문단: 표·개체 앞·뒤 caret이 첫 입력을 받는다. 문단 모양은 글자를 넣은 뒤에 연다.
       metrics.noTextParagraphs += 1
       metrics.noTextParagraphsEditable += 1
-      reason = 'capability: TABLE_PARAGRAPH'
+      caretEditable.add(paragraph)
+      reason = tableCaret ? 'capability: TABLE_PARAGRAPH' : 'capability: PARAGRAPH_HAS_OBJECT'
     } else if (!ownRuns.length) {
       metrics.noTextParagraphs += 1
       const id = ordinal === undefined ? undefined : core.emptyParagraphAnchorId(paragraph.sectionPath, ordinal)
@@ -593,8 +606,8 @@ export async function measureEditingCoverage(path) {
       const ordinalId = ordinal === undefined ? undefined : core.emptyParagraphAnchorId(paragraph.sectionPath, ordinal)
       // 빈 문단·표만 든 문단의 Enter(2단계 B): 합성 caret(빈 문단 anchor, 표 뒤·앞 caret)에서 capability가 열고 코어 plan도
       // 만들어지면 편집 가능이다. 표 문단은 표 뒤 caret을 먼저 본다.
-      const synthetic = tableCaret
-        ? ['after', 'before'].map((side) => core.tableCaretAnchorId(paragraph.sectionPath, ordinal, side)).filter((id) => tableCaretEditable.has(id))
+      const synthetic = besideCarets.length
+        ? besideCarets
         : emptyEditable.has(paragraph) ? [ordinalId] : []
       if (synthetic.length) {
         const states = synthetic.map((id) => ({ id, capabilities: core.editingCapabilities(sectionViews.get(paragraph.sectionPath), collapsed(paragraph.sectionPath, id)) }))
@@ -624,7 +637,7 @@ export async function measureEditingCoverage(path) {
     const blocked = cell.runs.find((run) => !runState.get(run.textNodeId).textEditable)
     let reason
     if (!cell.runs.length) {
-      if (cell.paragraphs.length && cell.paragraphs.every((paragraph) => emptyEditable.has(paragraph))) {
+      if (cell.paragraphs.length && cell.paragraphs.every((paragraph) => emptyEditable.has(paragraph) || caretEditable.has(paragraph))) {
         metrics.tableCellsEditable += 1
         continue
       }
@@ -698,7 +711,7 @@ const SUM_KEYS = [
   'noTextParagraphs', 'noTextParagraphsEditable',
   'tableCells', 'tableCellsEditable', 'tableCellStyleEditable', 'tables', 'tableStructureEditable',
   'tableRowEditable', 'tableColumnEditable', 'tableStructureMismatch',
-  'tableCaretAnchors', 'tableCaretEditable',
+  'tableCaretAnchors', 'tableCaretEditable', 'objectCaretAnchors', 'objectCaretEditable',
   'characters', 'editableCharacters'
 ]
 
@@ -720,6 +733,7 @@ function withRatios(metrics) {
       tableRowEditable: ratio(metrics.tableRowEditable, metrics.tables),
       tableColumnEditable: ratio(metrics.tableColumnEditable, metrics.tables),
       tableCaretEditable: ratio(metrics.tableCaretEditable, metrics.tableCaretAnchors),
+      objectCaretEditable: ratio(metrics.objectCaretEditable, metrics.objectCaretAnchors),
       characterWeighted: ratio(metrics.editableCharacters, metrics.characters)
     }
   }

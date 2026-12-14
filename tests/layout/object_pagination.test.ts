@@ -251,7 +251,9 @@ describe('글자처럼 취급하지 않는 개체 decode', () => {
       readOrderedXml: async (path) => parseOrderedXml(path === 'Contents/section0.xml' ? section : header),
       readBuffer: async () => Buffer.alloc(0)
     })
-    const [rect, line] = document.sections[0].blocks[0].content as ViewerObjectPlaceholder[]
+    // 개체만 든 문단이라 앞·뒤에 합성 caret text(개체 앞·뒤 입력 칸)가 붙는다. 개체만 본다.
+    const [rect, line] = document.sections[0].blocks[0].content.filter((item) => item.type === 'object-placeholder') as ViewerObjectPlaceholder[]
+    expect(document.sections[0].blocks[0].content.map((item) => item.type)).toEqual(['text', 'object-placeholder', 'object-placeholder', 'text'])
     expect(rect.size).toEqual({ width: 47772, height: 3729 })
     expect(rect.position).toMatchObject({ width: 47772, height: 2646, vertOffset: -2429, horzOffset: 417 })
     expect(rect.shape?.stroke).toBeUndefined()

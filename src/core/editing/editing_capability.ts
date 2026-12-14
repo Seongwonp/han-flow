@@ -7,7 +7,7 @@ import {
   ViewerTableCell,
   ViewerText
 } from '../document/viewer_document'
-import { isEmptyParagraphAnchorId, isTableCaretAnchorId } from './empty_paragraph_anchor'
+import { isEmptyParagraphAnchorId, isTableCaretAnchorId, parseBesideCaretAnchorId } from './empty_paragraph_anchor'
 import type { ParagraphStructureBlock } from './paragraph_structure'
 import { EditorSelection } from './selection'
 import { isSurrogateBoundarySafe } from './xml_scan'
@@ -98,6 +98,11 @@ export interface EditingAnchorContext {
   noteBlock?: EditingCapabilityReason
   /** 그 가운데 글자가 아직 없는 표 앞·뒤 합성 anchor(`#hp:p:N:table-before|after`)이면 true. */
   tableCaret?: boolean
+  /**
+   * 글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀 문단의 개체 앞·뒤 합성 anchor(`#hp:p:N:object-before|after`)이면 true.
+   * 첫 입력과 Enter만 받고 글자·문단 모양·각주·행열 command는 막는다(`PARAGRAPH_HAS_OBJECT`). 첫 입력 뒤에는 일반 개체 문단 글자다.
+   */
+  objectCaret?: boolean
   /**
    * 이 anchor가 든 문단의 문단 구조 command 차단 이유. `split`은 Enter 분할·여러 문단 범위, `mergePrevious`·`mergeNext`는
    * 문단 맨 앞 Backspace·맨 끝 Delete 병합(인접 문단 포함)이다. 편집 코어와 같은 규칙(`paragraph_structure.ts`)을 쓴다.
@@ -346,6 +351,9 @@ function paragraphContexts(
   return texts.map((text) => {
     const anchorGate = structureGate ? anchorStructureGate(paragraph, structureGate, text.sourceAnchor!.textNodeId) : undefined
     const gate = anchorGate && Object.keys(anchorGate).length ? { structureGate: anchorGate } : {}
+    // 개체 앞·뒤 합성 caret은 글자가 없는 caret 하나라 쪽마다 범위 scope를 따로 둬 개체를 사이에 둔 범위를 만들지 않는다.
+    const objectCaret = parseBesideCaretAnchorId(text.sourceAnchor!.textNodeId)
+    const isObjectCaret = objectCaret?.kind === 'object'
     return {
     sectionPath: text.sourceAnchor!.sectionPath,
     textNodeId: text.sourceAnchor!.textNodeId,
@@ -353,10 +361,11 @@ function paragraphContexts(
     charStyleId: text.charStyleId,
     paraStyleId: paragraph.paraStyleId,
     paragraphId: paragraph.id,
-    rangeScope,
+    rangeScope: isObjectCaret ? `${rangeScope}:object-${objectCaret.side}` : rangeScope,
     structure,
     ...(cell ? { cellStyleId: cell.cellStyleId, cellStructureEditable: cell.cellStructureEditable, tableStructureEditable: cell.tableStructureEditable } : {}),
     ...(isEmptyParagraphAnchorId(text.sourceAnchor!.textNodeId) ? { emptyParagraph: true } : {}),
+    ...(isObjectCaret ? { objectCaret: true } : {}),
     ...gate
     }
   })
@@ -872,6 +881,7 @@ export function editingCapabilities(
   const tableParagraph = anchor.tableParagraph === true || focus.tableParagraph === true
   const tableCaret = anchor.tableCaret === true || focus.tableCaret === true
   const objectParagraph = anchor.objectParagraph === true || focus.objectParagraph === true
+  const objectCaret = anchor.objectCaret === true || focus.objectCaret === true
   const structuralCell = tableCell && anchor.cellStructureEditable === true && focus.cellStructureEditable === true
   const sameRun = anchor.textNodeId === focus.textNodeId
   const sameParagraph = anchor.paragraphId === focus.paragraphId
@@ -885,12 +895,15 @@ export function editingCapabilities(
     if (!topLevel && !tableCell && !sublist && !memo) return unavailable('TABLE_CELL_STRUCTURE')
     if (tableParagraph) return unavailable('TABLE_PARAGRAPH')
     if (emptyParagraph) return unavailable('EMPTY_PARAGRAPH')
+    // 개체 앞·뒤 합성 caret은 글자가 없으므로 첫 입력 뒤에 글자 모양을 연다.
+    if (objectCaret) return unavailable('PARAGRAPH_HAS_OBJECT')
     // 같은 범위 scope 안 여러 run·문단도 연다. 사이 표·개체 문단 글자는 편집 코어가 건너뛰고 요약에 센다(`character_style_range.ts`).
     return { available: true }
   }
   const paragraphStyle = (): EditingCapabilityState => {
     if (!topLevel && !tableCell && !sublist && !memo) return unavailable('TABLE_CELL_STRUCTURE')
     if (tableCaret) return unavailable('TABLE_PARAGRAPH')
+    if (objectCaret) return unavailable('PARAGRAPH_HAS_OBJECT')
     return sameParagraph ? { available: true } : unavailable('MULTI_PARAGRAPH_SELECTION')
   }
   const paragraphStructure = (): EditingCapabilityState => {
@@ -906,7 +919,7 @@ export function editingCapabilities(
   const note = (): EditingCapabilityState => {
     if (focus.noteBlock) return unavailable(focus.noteBlock)
     if (!topLevel && !tableCell && anchor.structure !== 'TEXT_BOX_TEXT') return unavailable('FOOTNOTE_POSITION')
-    return sameRun && selection.anchorOffset === selection.focusOffset && !tableParagraph && !objectParagraph && !emptyParagraph
+    return sameRun && selection.anchorOffset === selection.focusOffset && !tableParagraph && !objectParagraph && !emptyParagraph && !objectCaret
       ? { available: true }
       : unavailable('FOOTNOTE_POSITION')
   }
@@ -921,7 +934,7 @@ export function editingCapabilities(
       : { available: true },
     // 행·열 command는 `hp:t`가 있는 셀 글자에서 연다(빈 문단·표 앞뒤 합성 anchor는 표 anchor로 쓸 수 없다).
     tableStructure: tableCell && anchor.tableStructureEditable === true && focus.tableStructureEditable === true &&
-      !emptyParagraph && !tableCaret
+      !emptyParagraph && !tableCaret && !objectCaret
       ? { available: true }
       : unavailable('TABLE_CELL_STRUCTURE'),
     footnote: note(),

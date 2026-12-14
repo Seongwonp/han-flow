@@ -25,7 +25,7 @@ import {
   topLevelParagraphStructure
 } from '../../core/editing/editing_capability'
 import { EditorSelection } from '../../core/editing/transaction'
-import { isEmptyParagraphAnchorId, isSyntheticCaretAnchorId } from '../../core/editing/empty_paragraph_anchor'
+import { isEmptyParagraphAnchorId, isObjectCaretAnchorId, isSyntheticCaretAnchorId } from '../../core/editing/empty_paragraph_anchor'
 import {
   equalTableCellSelections,
   reconcileTableCellSelection,
@@ -304,6 +304,8 @@ export function Content({
 }) {
   const spanLineHeight = useContext(ParagraphSpanLineHeight)
   if (item.type === 'text') {
+    // 개체 앞·뒤 합성 caret(글자 없음)은 편집 입력 칸으로만 그린다. 보기·측정 DOM에 빈 span을 두면 개체 줄 높이가 바뀔 수 있다.
+    if (!item.text && isObjectCaretAnchorId(item.sourceAnchor?.textNodeId)) return null
     // 화면 표시만 검증된 한컴 PUA 기호를 표준 글자로 바꾼다(편집 입력 surface와 원문은 그대로).
     const css = textCss(item, document)
     if (spanLineHeight) css.lineHeight = spanLineHeight
@@ -1285,7 +1287,15 @@ function ParagraphBody({
       paragraphEditorRangeScope(sectionPath, paragraph.id, Boolean(activeEditing.allowParagraphRange) && !emptyParagraph && !structureBlocked)
     : undefined
   const objectScopes = objectTexts && sectionPath ? objectParagraphRangeScopes(sectionPath, paragraph) : undefined
-  const surfaceScope = (index: number) => objectScopes ? objectScopes[index] : rangeScope!
+  const objectCaretTexts = editableTexts?.some((text) => isObjectCaretAnchorId(text.sourceAnchor!.textNodeId))
+    ? new Set(editableTexts.map((text) => text.sourceAnchor!.textNodeId))
+    : undefined
+  // 개체 앞·뒤 합성 caret은 capability처럼 칸마다 scope를 따로 둔다(개체를 사이에 둔 범위를 만들지 않는다).
+  const surfaceScope = (index: number) => {
+    const scope = objectScopes ? objectScopes[index] : rangeScope!
+    const textNodeId = editableTexts![index].sourceAnchor!.textNodeId
+    return scope && isObjectCaretAnchorId(textNodeId) ? `${scope}:object-${textNodeId.endsWith('-before') ? 'before' : 'after'}` : scope
+  }
   // 입력 surface(글자 run)마다 gate: 개체가 든 문단·빈 문단·표 앞뒤 caret도 capability와 같은 함수(`anchorStructureGate`)로
   // caret `hp:t`마다 Enter를 연다(2단계 B).
   const surfaceGate = (textNodeId: string): ParagraphStructureGate => anchorStructureGate(paragraph, structureGate, textNodeId)
@@ -1299,6 +1309,11 @@ function ParagraphBody({
   const readEditorSelection = () => {
     const host = editorHost()
     if (!activeEditing || !sectionPath || !host) return undefined
+    // 개체 앞·뒤 caret 칸은 칸마다 scope가 따로라 문단 scope로 거르지 않고 이 문단 칸 안의 선택만 읽는다.
+    if (!objectTexts && objectCaretTexts) {
+      const selection = readParagraphEditorSelection(host, sectionPath)
+      return selection && objectCaretTexts.has(selection.anchorTextNodeId) && objectCaretTexts.has(selection.focusTextNodeId) ? selection : undefined
+    }
     if (!objectTexts) return rangeScope ? readParagraphEditorSelection(host, sectionPath, rangeScope) : undefined
     // 개체 문단 안의 표 셀 surface에서 올라온 event는 셀 쪽이 처리한다. 이 문단 글자 surface의 선택만 읽는다.
     const selection = readParagraphEditorSelection(host, sectionPath)
@@ -1453,6 +1468,16 @@ function ParagraphBody({
           key={`${paragraph.id}:caret:${editableText.sourceAnchor!.textNodeId}`}
           className={`viewer-table-caret viewer-table-caret-${side}`}
           title={side === 'before' ? '표 앞에 글자 입력' : '표 뒤에 글자 입력'}
+        >{surface}</span>
+      }
+      // 수식·그림만 든 문단의 개체 앞·뒤 합성 caret: 개체 옆 좁은 입력 칸(줄 높이를 늘리지 않게 한 줄 높이 1)으로 둔다. 개체는 입력 칸
+      // 밖이라 caret이 개체 안에 들지 않는다. 글자를 넣으면 projection이 그 글자를 일반 개체 문단 글자로 다시 그린다.
+      if (isObjectCaretAnchorId(editableText.sourceAnchor!.textNodeId)) {
+        const side = editableText.sourceAnchor!.textNodeId.endsWith('-before') ? 'before' : 'after'
+        return <span
+          key={`${paragraph.id}:caret:${editableText.sourceAnchor!.textNodeId}`}
+          className={`viewer-object-caret viewer-object-caret-${side}`}
+          title={side === 'before' ? '개체 앞에 글자 입력' : '개체 뒤에 글자 입력'}
         >{surface}</span>
       }
       return surface

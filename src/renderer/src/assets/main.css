@@ -97,6 +97,9 @@ button { font: inherit; }
 .viewer-table-caret-before { top: 0; }
 .viewer-table-caret-after { bottom: 0; }
 .viewer-table-caret .viewer-editable-text { display: block; min-height: 1.2em; white-space: nowrap; border-left: 2px solid rgba(51,94,234,.35); }
+/* 수식·그림만 든 문단의 개체 앞·뒤 합성 caret(글자 없음). 개체 줄 높이를 늘리지 않는 좁은 줄 안 입력 칸이다. */
+.viewer-object-caret { display: inline-block; line-height: 1; vertical-align: baseline; }
+.viewer-object-caret .viewer-editable-text { display: inline-block; min-width: 6px; min-height: 1em; line-height: 1 !important; white-space: nowrap; border-left: 2px solid rgba(51,94,234,.35); }
 .viewer-table { max-width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0; }
 .viewer-table td { vertical-align: middle; overflow-wrap: anywhere; }
 .viewer-selectable-table-cell { cursor: cell; outline: 1px dashed rgba(51,94,234,.38); outline-offset: -2px; }

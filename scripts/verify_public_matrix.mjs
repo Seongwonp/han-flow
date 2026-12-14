@@ -133,6 +133,13 @@ const EDIT_SCOPE_CASES = [
 ]
 const DECORATION_TARGETS = ['header', 'footer']
 
+// 개체 앞·뒤 caret E2E(createObjectOnlyParagraphHwpx, 1쪽, 2026-12-14): 글자 칸 없이 수식만 든 본문 문단의 개체 앞·뒤 합성 caret에서
+// Enter(빈 문단이 앞·뒤에 생기고 개체 문단은 그대로)·실행 취소를 한 뒤 글자를 넣고 실행 취소·다시 실행·Save As하고 저장본을 다시 연다.
+const OBJECT_CARET_CASES = [
+  { target: 'object-caret', text: '식앞글', side: 'before' },
+  { target: 'object-caret-after', text: '식뒤글', side: 'after' }
+]
+
 // subList 편집 E2E(createSublistEditHwpx, 1쪽): 글자만 든 글상자 글·메모 본문에 입력하고, 번호와 같은 run의 각주 글자·글상자 글에는
 // 글자·문단 모양 probe(부분 굵게 run 분할·정렬·크기·색·줄 간격·문단 간격·들여쓰기와 실행 취소·다시 실행)까지 한 뒤 Save As하고
 // 저장본을 다시 열어 글자와 글상자·메모·각주 개수를 확인한다. 표가 든 글상자는 읽기 전용이라 입력 칸이 없어야 한다.
@@ -603,6 +610,18 @@ try {
     })
   }
   const editScope = (target) => editScopeResults.find((result) => result.target === target)
+  const objectCaretPath = generator.createObjectOnlyParagraphHwpx(directory, 'han-flow-object-only.hwpx')
+  const objectCaretResults = []
+  for (const scope of OBJECT_CARET_CASES) {
+    objectCaretResults.push({
+      ...scope,
+      ...await verify(objectCaretPath, 500, false, {
+        HAN_FLOW_VERIFY_EDIT_TEXT: scope.text,
+        HAN_FLOW_VERIFY_EDIT_TARGET: scope.target,
+        HAN_FLOW_VERIFY_EDIT_SAVE: '1'
+      })
+    })
+  }
   const sublistEditPath = generator.createSublistEditHwpx(directory, 'han-flow-sublist-edit.hwpx')
   const sublistEditResults = []
   for (const scope of SUBLIST_EDIT_CASES) {
@@ -741,6 +760,16 @@ try {
     editScope('table-caret-after')?.editingProbe?.anchorTransition?.from?.endsWith(':table-after')
       ? undefined
       : 'edit-scope table-caret-after: 표 뒤 합성 caret에서 새 hp:t로 옮겨 가는 편집이 검증되지 않음',
+    ...objectCaretResults.flatMap(({ target, side, passed, failures: scopeFailures, saveAs, editingProbe }) => [
+      passed ? undefined : `object-caret ${target}: ${scopeFailures.join(', ')}`,
+      saveAs?.reopenedTextPresent ? undefined : `object-caret ${target}: 저장본에 입력 글자가 없음`,
+      editingProbe?.anchorTransition?.from?.endsWith(`:object-${side}`)
+        ? undefined
+        : `object-caret ${target}: 개체 ${side === 'before' ? '앞' : '뒤'} 합성 caret에서 새 hp:t로 옮겨 가는 편집이 검증되지 않음`,
+      editingProbe?.objectEnterProbe?.split && editingProbe.objectEnterProbe.objectKept
+        ? undefined
+        : `object-caret ${target}: 개체 caret Enter가 검증되지 않음(${JSON.stringify(editingProbe?.objectEnterProbe)})`
+    ]),
     ...DECORATION_TARGETS.flatMap((target) => [
       editScope(target)?.editingProbe?.decorationInstances >= 2
         ? undefined
@@ -866,6 +895,13 @@ try {
       reopenedTextPresent: longFootnoteEdit.saveAs?.reopenedTextPresent,
       reopenedFootnotePlacement: longFootnoteEdit.saveAs?.reopenedFootnotePlacement
     },
+    objectCaret: objectCaretResults.map(({ target, passed, editingProbe, saveAs }) => ({
+      target,
+      passed,
+      anchorTransition: editingProbe?.anchorTransition,
+      enter: editingProbe?.objectEnterProbe,
+      reopenedTextPresent: saveAs?.reopenedTextPresent
+    })),
     editScope: editScopeResults.map(({ target, passed, totalPages, editingProbe, saveAs }) => ({
       target,
       passed,

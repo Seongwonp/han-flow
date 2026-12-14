@@ -385,13 +385,16 @@ function captureVisualState(window: BrowserWindow): void {
   const editLatencyMode = testValue('HAN_FLOW_VISUAL_EDIT_LATENCY_MODE') === 'bold' ? 'bold' : 'text'
   const editMode = testValue('HAN_FLOW_VISUAL_EDIT_MODE') ?? 'composition'
   const editCellEnabled = testValue('HAN_FLOW_VISUAL_EDIT_CELL') === '1'
-  // 문단 편집 E2E 대상: table-caret·table-caret-after(표 앞·뒤 글자), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
+  // 문단 편집 E2E 대상: table-caret·table-caret-after(표 앞·뒤 글자), object-caret·object-caret-after(수식·그림만 든 문단의 개체 앞·뒤
+  // 글자, 입력 전에 그 caret에서 Enter·실행 취소도 한다), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
   // column(2단 영역 둘째 단의 본문 문단), line-split(쪽 사이에서 줄 단위로 나뉜 문단의 앞 조각), text-box(글상자 글), memo(메모 본문).
   // 없으면 본문 문단·표 셀.
   const editTarget = testValue('HAN_FLOW_VISUAL_EDIT_TARGET')
   const editTargetLabels: Record<string, string> = {
     'table-caret': 'HWPX 표 앞뒤 글자 편집',
     'table-caret-after': 'HWPX 표 앞뒤 글자 편집',
+    'object-caret': 'HWPX 문단 편집',
+    'object-caret-after': 'HWPX 문단 편집',
     note: 'HWPX 각주·미주 편집',
     endnote: 'HWPX 각주·미주 편집',
     header: 'HWPX 머리말 편집',
@@ -405,6 +408,8 @@ function captureVisualState(window: BrowserWindow): void {
   const editTargetScopes: Record<string, string> = {
     'table-caret': '.viewer-table-caret-before',
     'table-caret-after': '.viewer-table-caret-after',
+    'object-caret': '.viewer-object-caret-before',
+    'object-caret-after': '.viewer-object-caret-after',
     note: '[data-note-kind="footnote"]',
     endnote: '[data-note-kind="endnote"]',
     column: '.viewer-column-flow[data-column-count="2"] > .viewer-column[data-column-index="1"]',
@@ -1334,6 +1339,36 @@ function captureVisualState(window: BrowserWindow): void {
             focusOffset: offset(selection.focusNode, selection.focusOffset)
           }
         }
+        // 개체 앞·뒤 caret Enter: 개체 문단은 그대로 두고 빈 문단(#hp:p:N:empty)이 앞(앞 caret)이나 뒤(뒤 caret)에 생기며, 실행 취소하면
+        // 원래 caret 입력 칸이 돌아와야 한다. 그다음 같은 caret에 글자를 넣는다.
+        let objectEnterProbe
+        if (${JSON.stringify(editTarget ?? '')}.startsWith('object-caret')) {
+          setPhase('object-enter')
+          const paragraphPrefix = anchorId.slice(0, anchorId.lastIndexOf(':'))
+          const ordinal = Number(paragraphPrefix.slice(paragraphPrefix.lastIndexOf(':') + 1))
+          const sectionPrefix = paragraphPrefix.slice(0, paragraphPrefix.lastIndexOf(':') + 1)
+          const before = anchorId.endsWith(':object-before')
+          const emptyId = sectionPrefix + (before ? ordinal : ordinal + 1) + ':empty'
+          const keptId = before ? sectionPrefix + (ordinal + 1) + ':object-before' : anchorId
+          setSelection(target, 0, 0)
+          target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          target.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+          const split = Boolean(await waitFor(() => surfaceById(emptyId)))
+          const objectKept = Boolean(surfaceById(keptId))
+          const undoButton = await waitFor(() => {
+            const button = document.querySelector('[aria-label="실행 취소"]')
+            return button && !button.disabled ? button : undefined
+          })
+          undoButton.click()
+          target = await waitFor(() => {
+            const candidate = currentTarget()
+            return !surfaceById(emptyId) && candidate?.dataset.inputReady === 'true' ? candidate : undefined
+          })
+          objectEnterProbe = { split, objectKept, undone: true }
+          target.focus()
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        }
         const mode = ${JSON.stringify(editMode)}
         let expected
         let selectionBefore
@@ -1645,6 +1680,7 @@ function captureVisualState(window: BrowserWindow): void {
           decorationSynced: surfaces().filter((element) => element.dataset.sourceTextNodeId === editedAnchorId)
             .every((element) => element.textContent === expected),
           anchorTransition: anchorId === editedAnchorId ? undefined : { from: anchorId, to: editedAnchorId },
+          objectEnterProbe,
           noteKind: editedNoteKind,
           objectKind: editedObjectKind,
           navigationProbe,

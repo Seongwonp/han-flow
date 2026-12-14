@@ -159,7 +159,7 @@ export interface ViewerParagraph {
 }
 
 export interface ViewerParagraphStructureSplit {
-  /** Enter 분할을 받는 anchor id(`#hp:t:N`, `#hp:p:N:empty`, `#hp:p:N:table-before|after`). */
+  /** Enter 분할을 받는 anchor id(`#hp:t:N`, `#hp:p:N:empty`, `#hp:p:N:table-before|after`, `#hp:p:N:object-before|after`). */
   texts: readonly string[]
   /** 경계 병합의 앞 문단이 될 수 있다. */
   mergeFirst: boolean

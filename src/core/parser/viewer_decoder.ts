@@ -18,11 +18,11 @@ import { OrderedXmlNode, walkOrderedXml } from './ordered_xml'
 import {
   EMPTY_PARAGRAPH_BLOCKING_CONTROLS,
   EMPTY_PARAGRAPH_RUN_CONTROLS,
-  emptyParagraphAnchorId,
-  tableCaretAnchorId
+  besideCaretAnchorId,
+  emptyParagraphAnchorId
 } from '../editing/empty_paragraph_anchor'
 import { isPlainSubList, paragraphMergeSideAllowed, paragraphSplitAnalysis, ParagraphStructureAccess, paragraphStructureViolation } from '../editing/paragraph_structure'
-import { TableCaretAccess, TableCaretTarget, tableCaretTarget } from '../editing/table_caret'
+import { besideCaretTarget, TableCaretAccess, TableCaretTarget } from '../editing/table_caret'
 import { HwpxPackageIndex, HwpxReadablePackage } from './package_reader'
 import { ImageResourceBudget } from './resource_budget'
 import { MAX_HEAD_LEVEL, ParagraphNumbering, ParagraphNumberingDefinitions } from '../document/paragraph_numbering'
@@ -580,40 +580,42 @@ const orderedParagraphStructureAccess: ParagraphStructureAccess<OrderedXmlNode> 
 const orderedTableCaretAccess: TableCaretAccess<OrderedXmlNode> = orderedParagraphStructureAccess
 
 /**
- * `topLevel`은 `hs:sec` 직속 문단이다. 표만 든 최상위 문단(`table_caret.ts`)이면 표 앞·뒤에 글자가 없는 쪽에 합성 caret
- * text를 표 content 앞·뒤로 둔다. 표 id는 합성 text를 빼고 센 위치로 정해 편집 전후 표 id가 caret 때문에 바뀌지 않게 한다.
+ * `topLevel`은 `hs:sec` 직속 문단, `cell`은 표 셀(`hp:tc > hp:subList`) 문단이다. 표만 든 최상위 문단(`table_caret.ts`)이면 표
+ * 앞·뒤에 글자가 없는 쪽에, 글자 칸 없이 수식·그림 같은 개체만 든 최상위·표 셀 문단이면 첫 개체 앞과 마지막 개체 뒤에 합성 caret
+ * text를 둔다. 표·개체 id는 합성 text를 빼고 센 위치로 정해(합성 text는 다 읽은 뒤 끼운다) caret 때문에 id가 바뀌지 않게 한다.
  */
 function decodeParagraph(
   node: OrderedXmlNode,
   id: string,
   context: DecodeContext,
   topLevel = false,
-  numberRun = false
+  numberRun = false,
+  cell = false
 ): ViewerParagraph {
   const { sectionPath, styleCharacterIds } = context
   const content: ViewerContent[] = []
-  const tableCaret = topLevel && sectionPath !== undefined && node.sourceParagraphOrdinal !== undefined
-    ? tableCaretTarget(node, orderedTableCaretAccess)
+  const tableCaret = (topLevel || cell) && sectionPath !== undefined && node.sourceParagraphOrdinal !== undefined
+    ? besideCaretTarget(node, orderedTableCaretAccess, { table: topLevel, objects: true })
     : undefined
   const caretText = (charStyleId: string, side: 'before' | 'after'): ViewerContent => ({
     type: 'text',
     text: '',
     charStyleId,
-    sourceAnchor: { sectionPath: sectionPath!, textNodeId: tableCaretAnchorId(sectionPath!, node.sourceParagraphOrdinal!, side) }
+    sourceAnchor: { sectionPath: sectionPath!, textNodeId: besideCaretAnchorId(sectionPath!, node.sourceParagraphOrdinal!, side, tableCaret!.kind) }
   })
+  let before: { index: number; charStyleId: string } | undefined
+  let after: { index: number; charStyleId: string } | undefined
   children(node, 'hp:run').forEach((run) => {
     const charStyleId = run.attributes.charPrIDRef ?? '0'
     run.children.forEach((item) => {
-      if (tableCaret && item === tableCaret.table) {
-        const table = decodeTable(item, `${id}:tbl${content.length}`, context)
-        if (tableCaret.before) content.push(caretText(charStyleId, 'before'))
-        content.push(table)
-        if (tableCaret.after) content.push(caretText(charStyleId, 'after'))
-        return
-      }
+      if (tableCaret && item === tableCaret.table) before = { index: content.length, charStyleId }
       decodeRunItem(item, charStyleId, content, id, context)
+      if (tableCaret && item === tableCaret.last) after = { index: content.length, charStyleId }
     })
   })
+  // 뒤 caret부터 끼워야 앞 caret 위치가 그대로다.
+  if (tableCaret?.after && after) content.splice(after.index, 0, caretText(after.charStyleId, 'after'))
+  if (tableCaret?.before && before) content.splice(before.index, 0, caretText(before.charStyleId, 'before'))
   // 빈 문단에는 첫 입력을 받을 빈 text와 합성 anchor를 둔다(`empty_paragraph_anchor.ts`).
   const emptyCaret = sectionPath !== undefined && node.sourceParagraphOrdinal !== undefined
     ? emptyParagraphCaret(node, styleCharacterIds)
@@ -687,8 +689,8 @@ function decodeStructureSplit(
   const textId = (text: OrderedXmlNode) => `${sectionPath}#hp:t:${text.sourceOrdinal}`
   const texts = analysis.texts.filter((text) => !text.block).map((text) => textId(text.node))
   if (empty) texts.push(emptyParagraphAnchorId(sectionPath, ordinal))
-  if (tableCaret?.before && !analysis.stayLeft) texts.push(tableCaretAnchorId(sectionPath, ordinal, 'before'))
-  if (tableCaret?.after) texts.push(tableCaretAnchorId(sectionPath, ordinal, 'after'))
+  if (tableCaret?.before && !analysis.stayLeft) texts.push(besideCaretAnchorId(sectionPath, ordinal, 'before', tableCaret.kind))
+  if (tableCaret?.after) texts.push(besideCaretAnchorId(sectionPath, ordinal, 'after', tableCaret.kind))
   const mergeFirst = paragraphMergeSideAllowed(analysis, 'first')
   const mergeSecond = paragraphMergeSideAllowed(analysis, 'second')
   if (!texts.length && !mergeFirst && !mergeSecond) return undefined
@@ -793,7 +795,7 @@ function decodeTable(
         sourceCellId: `${id}:r${actualRow}c${column}`,
         paragraphs: subList
           ? children(subList, 'hp:p').map((p, index) =>
-              decodeParagraph(p, `${id}:r${actualRow}c${column}:p${index}`, context)
+              decodeParagraph(p, `${id}:r${actualRow}c${column}:p${index}`, context, false, false, true)
             )
           : []
       }

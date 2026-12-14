@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 수식·그림만 든 문단에 개체 앞·뒤 caret
+
+- 글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀 문단에 표 앞·뒤 caret처럼 합성 caret(`#hp:p:N:object-before|after`)을 열어 글자 입력·Enter를 받음. 첫 입력은 개체 옆에 `hp:t`를 만들고 Enter는 개체 문단을 그대로 둔 채 빈 문단을 앞·뒤에 더하며, 실행 취소는 원본 bytes로 되돌림. 글자·문단 모양·각주·행열은 막음(capability `objectCaret`). 복구 기록 version 9(이전 version 기록의 개체 caret anchor는 거부). 합성 fixture `createObjectOnlyParagraphHwpx`, test `object_caret_text.test.ts`, verify:matrix object-caret 시나리오
+
 ### 문단 번호를 구역 넘어 이어 매기기
 
 - 한/글처럼 문단 번호(번호·개요)를 구역이 바뀌어도 이어 매김(`viewer_decoder.ts` `continueParagraphNumbering`). 구역 해석은 그대로 두고 문서 조립 때 계수기 하나로 다시 매기며, 번호가 바뀐 구역·문단만 새 object. 증분 projection은 다시 해석한 구역에 더해 앞 구역 번호 문단 수가 바뀌어 번호가 달라진 구역도 patch로 보냄(`viewer_projection.ts`). 머리말·꼬리말·미주 목록은 따로 매김. test `paragraph_numbering_sections.test.ts`

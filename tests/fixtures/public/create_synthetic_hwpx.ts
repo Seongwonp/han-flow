@@ -1405,3 +1405,42 @@ export function createObjectParagraphHwpx(directory: string, fileName = 'han-flo
   zip.writeZip(path)
   return path
 }
+
+/**
+ * 글자 칸(`hp:t`) 없이 수식·그림만 든 문단의 개체 앞·뒤 caret 검증용 합성 문서(직접 작성, 개인정보 없음, 2단계 2026-12-14). A4 한 쪽.
+ * 문단 순서 번호(`#hp:p:N`): 0 제목, 1 수식만 든 문단, 2 글자 문단, 3 그림만 든 문단, 4 수식 둘만 든 문단, 5 표 문단(셀 문단 6 글자,
+ * 7 수식만 든 셀 문단), 8 끝 문단.
+ */
+export const OBJECT_ONLY_TEXTS = {
+  title: '개체만 든 문단 시험 문서',
+  middle: '수식 뒤 글자 문단',
+  cell: '셀 글자',
+  after: '끝 문단'
+} as const
+
+/** 개체만 든 문단의 `paragraphOrdinal`(위 설명 순서). */
+export const OBJECT_ONLY_ORDINALS = { equation: 1, picture: 3, twoEquations: 4, cellEquation: 7 } as const
+
+const objectOnlyEquation = (id: number, script: string) =>
+  `<hp:equation id="${id}" zOrder="0" numberingType="EQUATION" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" version="Equation Version 60" baseLine="61" textColor="#000000" baseUnit="1000" lineMode="CHAR" font="HYhwpEQ"><hp:sz width="3000" widthRelTo="ABSOLUTE" height="1200" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="56" right="56" top="0" bottom="0"/><hp:script>${script}</hp:script></hp:equation>`
+const objectOnlySection = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${a4SecPr}</hp:run><hp:run charPrIDRef="0"><hp:t>${OBJECT_ONLY_TEXTS.title}</hp:t></hp:run>`, 0)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectOnlyEquation(8101, 'a over b')}</hp:run>`, 1600, 1200)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${OBJECT_ONLY_TEXTS.middle}</hp:t></hp:run>`, 3400)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectPicture(8102)}</hp:run>`, 5000)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectOnlyEquation(8103, 'x^2')}</hp:run><hp:run charPrIDRef="0">${objectOnlyEquation(8104, 'y^2')}</hp:run>`, 6600, 1200)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${objectTable('object-only-table', objectCell(0, `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${OBJECT_ONLY_TEXTS.cell}</hp:t></hp:run></hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${objectOnlyEquation(8105, 'c over d')}</hp:run></hp:p>`), 1, 15000)}</hp:run>`, 8400, 3000)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${OBJECT_ONLY_TEXTS.after}</hp:t></hp:run>`, 12000)}
+</hs:sec>`
+
+export function createObjectOnlyParagraphHwpx(directory: string, fileName = 'han-flow-object-only.hwpx'): string {
+  const path = join(directory, fileName)
+  const zip = new AdmZip(undefined, { noSort: true })
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(objectOnlySection))
+  zip.addFile('BinData/image1.png', transparentPng)
+  zip.writeZip(path)
+  return path
+}

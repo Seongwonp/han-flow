@@ -133,7 +133,7 @@ describe('복구 기록 형식', () => {
       return { ...entry, transaction: { ...entry.transaction, commands: [command] } }
     }
     const v1 = { ...header(), version: 1 }
-    expect(header().version).toBe(8)
+    expect(header().version).toBe(9)
     const legacy = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(v1), encodeRecoveryRecord(table('replace-table-fragment'))]))
     expect(legacy.header.version).toBe(1)
     expect(legacy.entries).toHaveLength(1)
@@ -167,6 +167,30 @@ describe('복구 기록 형식', () => {
     }
     // 각주·머리말 글자 편집처럼 일반 `#hp:t:N` anchor만 쓰는 version 2 기록은 그대로 읽는다.
     expect(decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord({ ...header(), version: 2 }), encodeRecoveryRecord(entry)])).entries)
+      .toHaveLength(1)
+  })
+
+  test('개체 앞·뒤 합성 caret anchor는 version 9 기록에서만 받는다', () => {
+    const entry = commit(1, '가') as Extract<RecoveryJournalEntry, { type: 'commit' }>
+    for (const caretId of ['Contents/section0.xml#hp:p:3:object-before', 'Contents/section0.xml#hp:p:3:object-after']) {
+      const caret = (target: 'command' | 'selection'): RecoveryJournalEntry => ({
+        ...entry,
+        transaction: target === 'command'
+          ? { ...entry.transaction, commands: entry.transaction.commands.map((command) => ({ ...command, textNodeId: caretId })) }
+          : { ...entry.transaction, selectionAfter: { ...entry.transaction.selectionAfter, anchorTextNodeId: caretId, focusTextNodeId: caretId } }
+      })
+      for (const target of ['command', 'selection'] as const) {
+        expect(decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(header()), encodeRecoveryRecord(caret(target))])).entries)
+          .toHaveLength(1)
+        for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
+          expect(() => decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord({ ...header(), version }), encodeRecoveryRecord(caret(target))])))
+            .toThrow(expect.objectContaining({ reason: 'malformed' }))
+        }
+      }
+    }
+    // 표 앞·뒤 anchor는 version 8 기록에서도 그대로 읽는다.
+    const tableCaret = { ...entry, transaction: { ...entry.transaction, commands: entry.transaction.commands.map((command) => ({ ...command, textNodeId: 'Contents/section0.xml#hp:p:3:table-after' })) } }
+    expect(decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord({ ...header(), version: 8 }), encodeRecoveryRecord(tableCaret)])).entries)
       .toHaveLength(1)
   })
 
@@ -226,7 +250,7 @@ describe('복구 기록 형식', () => {
       convertedAt: 9
     }
     const converted = createRecoveryJournalHeader(source, { size: 12, mtimeMs: 1, sha256: 'a'.repeat(64) }, '1.0.0', 5, conversion)
-    expect(converted).toMatchObject({ version: 8, conversion })
+    expect(converted).toMatchObject({ version: 9, conversion })
     const bytes = Buffer.concat([encodeRecoveryRecord(converted), encodeRecoveryRecord(commit(1, '가'))])
     expect(decodeRecoveryJournal(bytes).header).toEqual(converted)
     expect(decodeRecoveryJournalHeader(bytes)).toEqual(converted)
@@ -236,7 +260,7 @@ describe('복구 기록 형식', () => {
       .toThrow(expect.objectContaining({ reason: 'malformed' }))
     expect(() => decodeRecoveryJournalFor(header(), Buffer.concat([encodeRecoveryRecord({ ...header(), conversion }), encodeRecoveryRecord(commit(1, '가'))])))
       .toThrow(expect.objectContaining({ reason: 'malformed' }))
-    // 출처 없는 version 8 header(보통 HWPX session)
+    // 출처 없는 version 9 header(보통 HWPX session)
     expect(header()).not.toHaveProperty('conversion')
     expect(decodeRecoveryJournal(journal([commit(1, '가')])).header).toEqual(header())
 
@@ -283,15 +307,15 @@ describe('복구 기록 형식', () => {
   })
 
   test('다른 형식 version은 거부한다', () => {
-    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 9 }), encodeRecoveryRecord(commit(1, '가'))])
+    const bytes = Buffer.concat([encodeRecoveryRecord({ ...header(), version: 10 }), encodeRecoveryRecord(commit(1, '가'))])
     expect(() => decodeRecoveryJournal(bytes)).toThrow(expect.objectContaining({ reason: 'unsupported-version' }))
   })
 
-  test('version 8(개체 문단·빈 문단 Enter) 기록을 되읽고, version 7·6 기록도 그대로 읽는다', () => {
-    expect(header().version).toBe(8)
+  test('version 9(개체 앞·뒤 caret) 기록을 되읽고, version 8·7·6 기록도 그대로 읽는다', () => {
+    expect(header().version).toBe(9)
     const current = Buffer.concat([encodeRecoveryRecord(header()), encodeRecoveryRecord(commit(1, '가'))])
     expect(decodeRecoveryJournal(current)).toMatchObject({ header: header(), entries: [commit(1, '가')] })
-    for (const version of [7, 6]) {
+    for (const version of [8, 7, 6]) {
       const older = { ...header(), version }
       const legacy = decodeRecoveryJournal(Buffer.concat([encodeRecoveryRecord(older), encodeRecoveryRecord(commit(1, '가'))]))
       expect(legacy.header).toEqual(older)
@@ -370,7 +394,7 @@ describe('복구 기록 형식', () => {
     writeFileSync(join(root, broken, RECOVERY_JOURNAL_FILE), 'not a journal\nreally\n')
     const future = 'e4d1c0b2-8f7a-4c3b-9d2e-1a0b9c8d7e6f'
     mkdirSync(join(root, future))
-    writeFileSync(join(root, future, RECOVERY_JOURNAL_FILE), encodeRecoveryRecord({ ...header(), version: 9 }))
+    writeFileSync(join(root, future, RECOVERY_JOURNAL_FILE), encodeRecoveryRecord({ ...header(), version: 10 }))
     mkdirSync(join(root, 'not-a-session'))
     const linked = linkDirectory(join(root, SESSION), join(root, OTHER))
     // 링크(Windows junction 포함)는 일반 폴더로 보이면 안 된다. 이 전제가 깨지면 아래 격리 확인이 의미를 잃는다.
@@ -479,7 +503,7 @@ describe('복구 기록 형식', () => {
     const recent = '6fa459ea-ee8a-4ca4-894e-db77e160355e'
     const inUse = '16fd2706-8baf-433b-82eb-8c7fada847da'
     make(later, old)
-    make(unsupported, old, encodeRecoveryRecord({ ...header(), version: 9 }))
+    make(unsupported, old, encodeRecoveryRecord({ ...header(), version: 10 }))
     make(recent, fresh)
     make(inUse, old)
     // 격리 폴더: 이름의 격리 시각으로 센다(폴더 수정 시각이 새로워도 늦은 쪽).

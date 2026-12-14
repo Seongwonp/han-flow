@@ -14,12 +14,13 @@ const searchQuery = process.env.HAN_FLOW_VERIFY_SEARCH_QUERY
 const editText = process.env.HAN_FLOW_VERIFY_EDIT_TEXT
 const editMode = process.env.HAN_FLOW_VERIFY_EDIT_MODE
 const editCell = process.env.HAN_FLOW_VERIFY_EDIT_CELL === '1'
-// 편집 대상: table-caret·table-caret-after(표 앞·뒤 글자), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
+// 편집 대상: table-caret·table-caret-after(표 앞·뒤 글자), object-caret·object-caret-after(수식·그림만 든 문단의 개체 앞·뒤 글자,
+// 입력 전에 Enter·실행 취소), note·endnote(각주·미주 본문), header·footer(머리말·꼬리말),
 // column(2단 영역 둘째 단의 본문 문단), line-split(쪽 사이에서 줄 단위로 나뉜 문단의 앞 조각), text-box(글자만 든 글상자 글), memo(메모 본문),
 // footnote(본문 caret에 각주 넣기 → 새 각주에 입력 → 실행 취소·다시 실행 → 번호 문단 Enter·실행 취소 → 각주 지우기·실행 취소),
 // endnote-insert(본문 caret에 미주), footnote-cell·footnote-text-box(표 셀·글상자 caret에 각주). 없으면 본문 문단(또는 표 셀).
 const NOTE_INSERT_TARGETS = ['footnote', 'endnote-insert', 'footnote-cell', 'footnote-text-box']
-const EDIT_TARGETS = ['table-caret', 'table-caret-after', 'note', 'endnote', 'header', 'footer', 'column', 'line-split', 'text-box', 'memo', ...NOTE_INSERT_TARGETS]
+const EDIT_TARGETS = ['table-caret', 'table-caret-after', 'object-caret', 'object-caret-after', 'note', 'endnote', 'header', 'footer', 'column', 'line-split', 'text-box', 'memo', ...NOTE_INSERT_TARGETS]
 const editTarget = process.env.HAN_FLOW_VERIFY_EDIT_TARGET
 const noteInsertTarget = NOTE_INSERT_TARGETS.includes(editTarget)
 const styleProbe = process.env.HAN_FLOW_VERIFY_STYLE === '1'
@@ -406,6 +407,9 @@ try {
     noteInsertTarget && !state.editingProbe?.numberSplitUndone ? '번호가 든 각주·미주 첫 문단 Enter 실행 취소 불일치' : undefined,
     noteInsertTarget && state.editingProbe?.noteKind !== (editTarget === 'endnote-insert' ? 'endnote' : 'footnote')
       ? `넣은 각주·미주 종류 불일치: ${state.editingProbe?.noteKind}`
+      : undefined,
+    editTarget?.startsWith('object-caret') && !(state.editingProbe?.objectEnterProbe?.split && state.editingProbe.objectEnterProbe.objectKept)
+      ? `개체 앞·뒤 caret Enter가 빈 문단을 더하지 못함(${JSON.stringify(state.editingProbe?.objectEnterProbe)})`
       : undefined,
     (editTarget === 'text-box' || editTarget === 'memo') && state.editingProbe?.objectKind !== editTarget
       ? `글상자·메모 입력 칸이 그 개체 안에 있지 않음: ${state.editingProbe?.objectKind}`

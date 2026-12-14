@@ -24,13 +24,13 @@ import {
 import {
   EMPTY_PARAGRAPH_BLOCKING_CONTROLS,
   EMPTY_PARAGRAPH_RUN_CONTROLS,
+  besideCaretAnchorId,
   emptyParagraphAnchorId,
+  parseBesideCaretAnchorId,
   parseEmptyParagraphAnchorId,
-  parseTableCaretAnchorId,
-  tableCaretAnchorId,
   TableCaretSide
 } from './empty_paragraph_anchor'
-import { TableCaretAccess, tableCaretTarget, TableCaretTarget } from './table_caret'
+import { besideCaretTarget, OBJECT_CARET_ELEMENTS, TableCaretAccess, TableCaretTarget } from './table_caret'
 import { buildLossReport, HwpxEditConflictError, isSurrogateBoundarySafe } from './xml_scan'
 import {
   forgetPackageTrees,
@@ -50,7 +50,7 @@ export interface HwpxTextAnchor {
 }
 
 /**
- * `hp:t`가 없는 빈 문단, 또는 표만 든 문단의 표 앞·뒤 합성 caret anchor(`empty_paragraph_anchor.ts`). text는 언제나
+ * `hp:t`가 없는 빈 문단, 표만 든 문단의 표 앞·뒤, 개체만 든 문단의 개체 앞·뒤 합성 caret anchor(`empty_paragraph_anchor.ts`). text는 언제나
  * 빈 문자열이고, 첫 입력이 `hp:t`를 만든다.
  */
 export interface HwpxEmptyParagraphAnchor {
@@ -63,6 +63,8 @@ export interface HwpxEmptyParagraphAnchor {
   text: ''
   /** 표 앞·뒤 caret이면 그 쪽. 빈 문단 anchor면 없다. */
   tableSide?: TableCaretSide
+  /** 개체(수식·그림 등)만 든 문단의 개체 앞·뒤 caret이면 그 쪽. */
+  objectSide?: TableCaretSide
 }
 
 /** 편집 command가 caret으로 받는 anchor: 실제 `hp:t` 또는 빈 문단의 합성 anchor. */
@@ -398,6 +400,9 @@ interface EmptyParagraphState {
   targets: Map<number, EmptyParagraphTarget>
   /** 표만 든 최상위 문단의 표 앞·뒤 caret(`table_caret.ts`). */
   tableAnchors: readonly HwpxEmptyParagraphAnchor[]
+  /** 개체만 든 본문·표 셀 문단의 개체 앞·뒤 caret. */
+  objectAnchors: readonly HwpxEmptyParagraphAnchor[]
+  /** 표·개체 앞뒤 caret 대상(문단 순서 번호별, `kind`로 구분한다). */
   tableTargets: Map<number, TableCaretTarget<SourceElement>>
 }
 
@@ -522,23 +527,28 @@ function emptyParagraphState(sourcePackage: HwpxSourcePackage, sectionPath: stri
     const anchors: HwpxEmptyParagraphAnchor[] = []
     const targets = new Map<number, EmptyParagraphTarget>()
     const tableAnchors: HwpxEmptyParagraphAnchor[] = []
+    const objectAnchors: HwpxEmptyParagraphAnchor[] = []
     const tableTargets = new Map<number, TableCaretTarget<SourceElement>>()
     const access = sourceTableCaretAccess(state.tree)
     paragraphs.forEach((paragraph, paragraphOrdinal) => {
-      if (paragraph.parent?.name === 'hs:sec') {
-        const table = tableCaretTarget<SourceNode>(paragraph, access) as TableCaretTarget<SourceElement> | undefined
-        if (table) {
-          tableTargets.set(paragraphOrdinal, table)
-          const charStyleId = getSourceAttribute(state.tree, table.run, 'charPrIDRef') ?? '0'
+      // 표 caret은 `hs:sec` 직속 문단, 개체 caret은 그 문단과 표 셀 문단(`hp:tc > hp:subList > hp:p`)에서 연다. viewer decoder와 같은 범위다.
+      const topLevel = paragraph.parent?.name === 'hs:sec'
+      const cell = paragraph.parent?.name === 'hp:subList' && paragraph.parent.parent?.name === 'hp:tc'
+      if (topLevel || cell) {
+        const target = besideCaretTarget<SourceNode>(paragraph, access, { table: topLevel, objects: true }) as
+          TableCaretTarget<SourceElement> | undefined
+        if (target) {
+          tableTargets.set(paragraphOrdinal, target)
           for (const side of ['before', 'after'] as const) {
-            if (!table[side]) continue
-            tableAnchors.push(Object.freeze({
+            if (!target[side]) continue
+            const run = side === 'before' ? target.run : target.lastRun
+            ;(target.kind === 'table' ? tableAnchors : objectAnchors).push(Object.freeze({
               sectionPath,
-              textNodeId: tableCaretAnchorId(sectionPath, paragraphOrdinal, side),
+              textNodeId: besideCaretAnchorId(sectionPath, paragraphOrdinal, side, target.kind),
               paragraphOrdinal,
-              charStyleId,
+              charStyleId: getSourceAttribute(state.tree, run, 'charPrIDRef') ?? '0',
               text: '' as const,
-              tableSide: side
+              ...(target.kind === 'table' ? { tableSide: side } : { objectSide: side })
             }))
           }
           return
@@ -560,6 +570,7 @@ function emptyParagraphState(sourcePackage: HwpxSourcePackage, sectionPath: stri
       anchors: Object.freeze(anchors),
       targets,
       tableAnchors: Object.freeze(tableAnchors),
+      objectAnchors: Object.freeze(objectAnchors),
       tableTargets
     }
   }
@@ -584,21 +595,31 @@ export function listHwpxTableCaretAnchors(
   return emptyParagraphState(sourcePackage, sectionPath).empty.tableAnchors
 }
 
+/** section의 개체 앞·뒤 합성 caret anchor(글자 칸 없이 수식·그림 같은 개체만 든 본문·표 셀 문단, 문서 순서). */
+export function listHwpxObjectCaretAnchors(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string
+): readonly HwpxEmptyParagraphAnchor[] {
+  listHwpxTextAnchors(sourcePackage, sectionPath)
+  return emptyParagraphState(sourcePackage, sectionPath).empty.objectAnchors
+}
+
 /**
- * @internal 표 앞·뒤 합성 anchor의 문단·표 run·표. 없으면 undefined.
+ * @internal 표·개체 앞·뒤 합성 anchor의 문단·caret 대상(run·첫 개체·마지막 개체). 없으면 undefined.
  */
-export function locateHwpxTableCaret(
+export function locateHwpxBesideCaret(
   sourcePackage: HwpxSourcePackage,
   sectionPath: string,
   textNodeId: string
-): { tree: SourceTree; paragraph: SourceElement; target: TableCaretTarget<SourceElement>; anchor: HwpxEmptyParagraphAnchor } | undefined {
-  const parsed = parseTableCaretAnchorId(textNodeId)
+): { tree: SourceTree; paragraph: SourceElement; target: TableCaretTarget<SourceElement>; anchor: HwpxEmptyParagraphAnchor; side: TableCaretSide } | undefined {
+  const parsed = parseBesideCaretAnchorId(textNodeId)
   if (!parsed || parsed.sectionPath !== sectionPath) return undefined
   const { state, empty } = emptyParagraphState(sourcePackage, sectionPath)
   const target = empty.tableTargets.get(parsed.paragraphOrdinal)
-  if (!target || !target[parsed.side]) return undefined
-  const anchor = empty.tableAnchors.find((candidate) => candidate.textNodeId === textNodeId)!
-  return { tree: state.tree, paragraph: empty.paragraphs[parsed.paragraphOrdinal], target, anchor }
+  if (!target || target.kind !== parsed.kind || !target[parsed.side]) return undefined
+  const anchor = (parsed.kind === 'table' ? empty.tableAnchors : empty.objectAnchors)
+    .find((candidate) => candidate.textNodeId === textNodeId)!
+  return { tree: state.tree, paragraph: empty.paragraphs[parsed.paragraphOrdinal], target, anchor, side: parsed.side }
 }
 
 /** section의 빈 문단 합성 anchor. 표 셀·머리말·글상자 안 문단도 포함한다(편집 노출 여부는 capability가 정한다). */
@@ -629,7 +650,7 @@ export function locateHwpxEmptyParagraph(
 
 /**
  * caret anchor 조회: `#hp:t:N`이면 편집 가능한 `hp:t` anchor, `#hp:p:N:empty`면 빈 문단 합성 anchor,
- * `#hp:p:N:table-before|after`면 표 앞·뒤 합성 anchor. 없으면 undefined.
+ * `#hp:p:N:table-before|after`·`#hp:p:N:object-before|after`면 표·개체 앞·뒤 합성 anchor. 없으면 undefined.
  */
 export function resolveHwpxCaretAnchor(
   sourcePackage: HwpxSourcePackage,
@@ -641,8 +662,8 @@ export function resolveHwpxCaretAnchor(
     const located = locateHwpxEmptyParagraph(sourcePackage, sectionPath, textNodeId)
     return located ? { ...located.anchor, emptyParagraph: true } : undefined
   }
-  if (parseTableCaretAnchorId(textNodeId)) {
-    const located = locateHwpxTableCaret(sourcePackage, sectionPath, textNodeId)
+  if (parseBesideCaretAnchorId(textNodeId)) {
+    const located = locateHwpxBesideCaret(sourcePackage, sectionPath, textNodeId)
     return located ? { ...located.anchor, emptyParagraph: true } : undefined
   }
   const state = sectionTextState(sourcePackage, sectionPath)
@@ -751,7 +772,7 @@ export function applyReplaceTextCommand(
   }
 
   if (parseEmptyParagraphAnchorId(command.textNodeId)) return applyEmptyParagraphText(sourcePackage, command)
-  if (parseTableCaretAnchorId(command.textNodeId)) return applyTableCaretText(sourcePackage, command)
+  if (parseBesideCaretAnchorId(command.textNodeId)) return applyTableCaretText(sourcePackage, command)
   const state = sectionTextState(sourcePackage, command.sectionPath)
   const index = findAnchorIndex(state, command.sectionPath, command.textNodeId)
   if (index < 0) throw new HwpxEditConflictError(`text anchor를 찾을 수 없습니다: ${command.textNodeId}`)
@@ -930,18 +951,18 @@ function applyEmptyParagraphText(sourcePackage: HwpxSourcePackage, command: Repl
 }
 
 /**
- * 표 앞·뒤 합성 anchor(`#hp:p:N:table-before|after`)에 첫 글자를 넣는다. 표가 든 run 안에서 표 바로 앞(또는 바로 뒤)에
- * `<hp:t>…</hp:t>`를 넣는다. 결과 anchor는 새 `hp:t`의 `#hp:t:N`이고, inverse는 빈 문단과 같은 `removeCreatedText`로 그
- * `hp:t`를 떼어 원래 bytes와 같은 표 anchor 문단으로 되돌린다.
+ * 표·개체 앞·뒤 합성 anchor(`#hp:p:N:table-before|after`, `#hp:p:N:object-before|after`)에 첫 글자를 넣는다. 표(개체 문단은
+ * 첫 개체)가 든 run 안 그 개체 바로 앞, 또는 마지막 개체가 든 run 안 그 개체 바로 뒤에 `<hp:t>…</hp:t>`를 넣는다. 개체는 그대로다.
+ * 결과 anchor는 새 `hp:t`의 `#hp:t:N`이고, inverse는 빈 문단과 같은 `removeCreatedText`로 그 `hp:t`를 떼어 원래 bytes로 되돌린다.
  */
 function applyTableCaretText(sourcePackage: HwpxSourcePackage, command: ReplaceTextCommand): ReplaceTextResult {
   listHwpxTextAnchors(sourcePackage, command.sectionPath)
-  const located = locateHwpxTableCaret(sourcePackage, command.sectionPath, command.textNodeId)
+  const located = locateHwpxBesideCaret(sourcePackage, command.sectionPath, command.textNodeId)
   if (!located) throw new HwpxEditConflictError(`text anchor를 찾을 수 없습니다: ${command.textNodeId}`)
   assertTextBoundary('', command.from)
   assertTextBoundary('', command.to)
   if (command.removeCreatedText || command.restoreSelfClosingTag !== undefined) {
-    throw new HwpxEditConflictError('표 앞·뒤 anchor에는 복원 전용 option을 쓸 수 없습니다.')
+    throw new HwpxEditConflictError('표·개체 앞·뒤 anchor에는 복원 전용 option을 쓸 수 없습니다.')
   }
   if (!command.insert) {
     return {
@@ -951,7 +972,7 @@ function applyTableCaretText(sourcePackage: HwpxSourcePackage, command: ReplaceT
       lossReport: buildLossReport(sourcePackage, [])
     }
   }
-  const { tree, target, anchor } = located
+  const { tree, target, side } = located
   const insertNodes =
     command.insertSource !== undefined
       ? insertSourceNodes(command.insertSource, command.insert)
@@ -959,12 +980,13 @@ function applyTableCaretText(sourcePackage: HwpxSourcePackage, command: ReplaceT
   const textElement = createSourceElement('hp:t', '<hp:t>', false)
   textElement.children = insertNodes
   for (const node of insertNodes) node.parent = textElement
-  const tableIndex = target.run.children.indexOf(target.table)
-  if (tableIndex < 0) throw new Error('표 run에서 표를 찾을 수 없습니다.')
-  const position = anchor.tableSide === 'before' ? tableIndex : tableIndex + 1
+  const run = side === 'before' ? target.run : target.lastRun
+  const objectIndex = run.children.indexOf(side === 'before' ? target.table : target.last)
+  if (objectIndex < 0) throw new Error('개체 run에서 개체를 찾을 수 없습니다.')
+  const position = side === 'before' ? objectIndex : objectIndex + 1
 
   const trees = takePackageTrees(sourcePackage)
-  spliceSourceChildren(tree, target.run, position, 0, [textElement])
+  spliceSourceChildren(tree, run, position, 0, [textElement])
   invalidateHwpxTextIndex(tree)
   const nextPackage = withSerializedTree(sourcePackage, command.sectionPath, tree)
   putPackageTrees(nextPackage, trees)
@@ -988,16 +1010,21 @@ function applyTableCaretText(sourcePackage: HwpxSourcePackage, command: ReplaceT
   }
 }
 
-/** run 안 표(`hp:tbl`)보다 element가 앞에 있으면 true. 표 run 밖이면 run 순서로 정한다. */
-function precedesTable(paragraph: SourceElement, element: SourceElement, table: SourceElement): boolean {
+/**
+ * 문단 run 자식 가운데 element가 처음 나오는 개체(표·{@link OBJECT_CARET_ELEMENTS})보다 앞이면 true, 뒤면 false. 문단 run에
+ * 개체가 없으면 undefined.
+ */
+function precedesFirstObject(paragraph: SourceElement, element: SourceElement): boolean | undefined {
+  let objectSeen = false
+  let before: boolean | undefined
   for (const run of paragraph.children) {
     if (run.kind !== 'element' || run.name !== 'hp:run') continue
     for (const child of run.children) {
-      if (child === element) return true
-      if (child === table) return false
+      if (child === element) before ??= !objectSeen
+      else if (child.kind === 'element' && (child.name === 'hp:tbl' || OBJECT_CARET_ELEMENTS.has(child.name))) objectSeen = true
     }
   }
-  return false
+  return objectSeen ? before : undefined
 }
 
 /**
@@ -1053,11 +1080,8 @@ function applyRemoveCreatedText(
   const removedSource = element.children.map((child) => serializeSourceNode(tree, child)).join('')
   const insertSource = removedSource !== encodeHwpxTextContent(sourceAnchor.text) ? removedSource : undefined
 
-  // 표 anchor 문단에 만든 `hp:t`면 표 앞·뒤 어느 쪽인지 지우기 전에 정한다(지운 뒤 그 쪽 합성 caret이 다시 열린다).
-  const directTable = paragraph.parent?.name === 'hs:sec'
-    ? findDescendantSourceElements(paragraph, 'hp:tbl').find((candidate) => candidate.parent?.parent === paragraph)
-    : undefined
-  const tableBefore = directTable ? precedesTable(paragraph, removed, directTable) : undefined
+  // 표·개체 anchor 문단에 만든 `hp:t`면 개체 앞·뒤 어느 쪽인지 지우기 전에 정한다(지운 뒤 그 쪽 합성 caret이 다시 열린다).
+  const tableBefore = precedesFirstObject(paragraph, removed)
 
   const trees = takePackageTrees(sourcePackage)
   if (restoreTag !== undefined) collapseElementToSelfClosing(container, restoreTag)
@@ -1071,10 +1095,10 @@ function applyRemoveCreatedText(
   const tableSide: TableCaretSide | undefined =
     tableTarget && tableBefore !== undefined ? (tableBefore ? 'before' : 'after') : undefined
   if (paragraphOrdinal < 0 || (!empty.targets.has(paragraphOrdinal) && !(tableSide && tableTarget?.[tableSide]))) {
-    throw new Error('되돌린 문단이 빈 문단·표 앞뒤 anchor 규칙과 맞지 않습니다.')
+    throw new Error('되돌린 문단이 빈 문단·표/개체 앞뒤 anchor 규칙과 맞지 않습니다.')
   }
-  const textNodeId = tableSide
-    ? tableCaretAnchorId(command.sectionPath, paragraphOrdinal, tableSide)
+  const textNodeId = tableSide && tableTarget
+    ? besideCaretAnchorId(command.sectionPath, paragraphOrdinal, tableSide, tableTarget.kind)
     : emptyParagraphAnchorId(command.sectionPath, paragraphOrdinal)
   return {
     package: nextPackage,

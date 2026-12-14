@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto'
 import { constants, createReadStream } from 'fs'
 import { lstat, mkdir, open, readdir, rename, rm, rmdir, stat, type FileHandle } from 'fs/promises'
 import { basename, dirname, join, resolve, win32 } from 'path'
-import { isTableCaretAnchorId } from '../core/editing/empty_paragraph_anchor'
+import { isObjectCaretAnchorId, isTableCaretAnchorId } from '../core/editing/empty_paragraph_anchor'
 import { FORWARD_EDIT_COMMAND_TYPES } from '../core/editing/replay_guard'
 import { MAX_TRANSACTION_COMMANDS, type EditTransaction } from '../core/editing/transaction'
 import { crc32 } from '../core/parser/source_package'
@@ -48,6 +48,10 @@ import { crc32 } from '../core/parser/source_package'
  *     command 형식은 version 7과 같은 `replace-paragraph-fragment`지만 이전 앱의 replay 검사는 개체가 든 문단 fragment를 거부하므로
  *     함께 올렸다. version 1~7 기록도 그대로 읽어 replay한다(그 기록은 개체 문단 fragment를 받지 않는다). version 7까지만 아는 앱은
  *     version 8 기록을 `unsupported-version`으로 보고 손대지 않는다.
+ *   - 9(2026-12-14): 글자 command·selection이 수식·그림 같은 개체만 든 본문·표 셀 문단의 개체 앞·뒤 합성 caret anchor
+ *     (`#hp:p:N:object-before|after`)를 가리킬 수 있다(첫 입력·Enter). command 형식은 version 8과 같지만 이전 앱의 replay 검사는 그
+ *     anchor를 거부해 기록을 격리하므로 version 3(표 앞·뒤 anchor)처럼 올렸다. version 1~8 기록도 그대로 읽어 replay하며, 그 기록에
+ *     개체 앞·뒤 anchor가 있으면 구조 오류(격리)다. version 8까지만 아는 앱은 version 9 기록을 `unsupported-version`으로 보고 손대지 않는다.
  *
  * 읽는 곳
  *   - main process(앱 시작·문서 열기·편집 엔진 종료 뒤 제안)는 첫 record(header)만 읽는다(`readRecoveryJournalHeader`).
@@ -60,7 +64,7 @@ import { crc32 } from '../core/parser/source_package'
  */
 
 export const RECOVERY_JOURNAL_FORMAT = 'han-flow-recovery-journal'
-export const RECOVERY_JOURNAL_VERSION = 8
+export const RECOVERY_JOURNAL_VERSION = 9
 export const RECOVERY_JOURNAL_FILE = 'journal.hfj'
 /** `.hwp` 변환 session이 기록 폴더에 함께 두는 변환본 이름. version 6 `conversion` header의 `sourcePath`는 이 파일이다. */
 export const RECOVERY_CONVERTED_FILE = 'converted.hwpx'
@@ -228,11 +232,13 @@ const NEWLINE = 0x0a
 /**
  * version별로 기록의 commit이 담을 수 있는 것. commit은 history가 replay하는 forward transaction이라 inverse 전용
  * `restore-*` command는 받지 않는다. version 1에는 표 변경 조각(`patch-table-fragment`)이, version 1·2에는 표 앞·뒤 합성
- * caret anchor가, version 1~3에는 각주 만들기·지우기 command가, version 1~4에는 미주 만들기·지우기 command가 없었다.
+ * caret anchor가, version 1~3에는 각주 만들기·지우기 command가, version 1~4에는 미주 만들기·지우기 command가, version 1~8에는 개체
+ * 앞·뒤 합성 caret anchor가 없었다.
  */
 interface RecoveryJournalVersionSpec {
   commandTypes: ReadonlySet<string>
   tableCaretAnchors: boolean
+  objectCaretAnchors?: boolean
 }
 
 const ENDNOTE_COMMAND_TYPES: ReadonlySet<string> = new Set(['insert-endnote', 'delete-endnote'])
@@ -251,7 +257,8 @@ const VERSION_SPECS: ReadonlyMap<number, RecoveryJournalVersionSpec> = new Map([
   [5, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [6, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [7, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
-  [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }]
+  [8, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
+  [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true, objectCaretAnchors: true }]
 ])
 
 /** 이 앱이 읽어 replay할 수 있는 기록 형식 version. */
@@ -273,14 +280,17 @@ function isSelection(value: unknown): boolean {
   )
 }
 
-/** version 3 전 기록이 표 앞·뒤 합성 caret anchor를 가리키는지(그 version 편집은 만들 수 없었다). */
-function usesTableCaretAnchor(value: Record<string, unknown>): boolean {
+/**
+ * 기록이 `matches` 합성 anchor를 가리키는지. version 3 전 기록의 표 앞·뒤 anchor, version 9 전 기록의 개체 앞·뒤 anchor는 그
+ * version 편집이 만들 수 없었다.
+ */
+function usesAnchor(value: Record<string, unknown>, matches: (textNodeId: string | undefined) => boolean): boolean {
   const commands = value['commands'] as Array<Record<string, unknown>>
   const selections = [value['selectionBefore'], value['selectionAfter']] as Array<Record<string, unknown>>
   return (
-    commands.some((command) => isTableCaretAnchorId(command['textNodeId'] as string)) ||
+    commands.some((command) => matches(command['textNodeId'] as string)) ||
     selections.some((selection) =>
-      isTableCaretAnchorId(selection['anchorTextNodeId'] as string) || isTableCaretAnchorId(selection['focusTextNodeId'] as string)
+      matches(selection['anchorTextNodeId'] as string) || matches(selection['focusTextNodeId'] as string)
     )
   )
 }
@@ -310,7 +320,8 @@ function isTransaction(value: unknown, spec: RecoveryJournalVersionSpec): value 
     (value['compositionId'] === undefined || typeof value['compositionId'] === 'string') &&
     Number.isFinite(value['timestamp']) &&
     (value['timestamp'] as number) >= 0 &&
-    (spec.tableCaretAnchors || !usesTableCaretAnchor(value))
+    (spec.tableCaretAnchors || !usesAnchor(value, isTableCaretAnchorId)) &&
+    (spec.objectCaretAnchors === true || !usesAnchor(value, isObjectCaretAnchorId))
   )
 }
 
