@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto'
 import { constants, createReadStream } from 'fs'
 import { lstat, mkdir, open, readdir, rename, rm, rmdir, stat, type FileHandle } from 'fs/promises'
 import { basename, dirname, join, resolve, win32 } from 'path'
-import { isObjectCaretAnchorId, isTableCaretAnchorId } from '../core/editing/empty_paragraph_anchor'
+import { isObjectCaretAnchorId, isSyntheticCaretAnchorId, isTableCaretAnchorId } from '../core/editing/empty_paragraph_anchor'
 import { FORWARD_EDIT_COMMAND_TYPES } from '../core/editing/replay_guard'
 import { MAX_TRANSACTION_COMMANDS, type EditTransaction } from '../core/editing/transaction'
 import { crc32 } from '../core/parser/source_package'
@@ -52,6 +52,11 @@ import { crc32 } from '../core/parser/source_package'
  *     (`#hp:p:N:object-before|after`)를 가리킬 수 있다(첫 입력·Enter). command 형식은 version 8과 같지만 이전 앱의 replay 검사는 그
  *     anchor를 거부해 기록을 격리하므로 version 3(표 앞·뒤 anchor)처럼 올렸다. version 1~8 기록도 그대로 읽어 replay하며, 그 기록에
  *     개체 앞·뒤 anchor가 있으면 구조 오류(격리)다. version 8까지만 아는 앱은 version 9 기록을 `unsupported-version`으로 보고 손대지 않는다.
+ *   - 10(2026-12-15): 표 행·열 command(`patch-table-fragment`)의 기준 anchor가 글자 없는 셀 문단의 합성 caret(빈 문단
+ *     `#hp:p:N:empty`, 개체 앞·뒤 `#hp:p:N:object-before|after`)일 수 있다(글자 없는 표의 행·열). command 형식은 version 9와 같지만
+ *     이전 앱의 편집 코어는 그 anchor로 표를 찾지 못해 replay가 실패하므로 함께 올렸다. version 1~9 기록도 그대로 읽어 replay하며,
+ *     그 기록의 표 command가 합성 caret을 가리키면 구조 오류(격리)다. version 9까지만 아는 앱은 version 10 기록을
+ *     `unsupported-version`으로 보고 손대지 않는다.
  *
  * 읽는 곳
  *   - main process(앱 시작·문서 열기·편집 엔진 종료 뒤 제안)는 첫 record(header)만 읽는다(`readRecoveryJournalHeader`).
@@ -64,7 +69,7 @@ import { crc32 } from '../core/parser/source_package'
  */
 
 export const RECOVERY_JOURNAL_FORMAT = 'han-flow-recovery-journal'
-export const RECOVERY_JOURNAL_VERSION = 9
+export const RECOVERY_JOURNAL_VERSION = 10
 export const RECOVERY_JOURNAL_FILE = 'journal.hfj'
 /** `.hwp` 변환 session이 기록 폴더에 함께 두는 변환본 이름. version 6 `conversion` header의 `sourcePath`는 이 파일이다. */
 export const RECOVERY_CONVERTED_FILE = 'converted.hwpx'
@@ -233,12 +238,14 @@ const NEWLINE = 0x0a
  * version별로 기록의 commit이 담을 수 있는 것. commit은 history가 replay하는 forward transaction이라 inverse 전용
  * `restore-*` command는 받지 않는다. version 1에는 표 변경 조각(`patch-table-fragment`)이, version 1·2에는 표 앞·뒤 합성
  * caret anchor가, version 1~3에는 각주 만들기·지우기 command가, version 1~4에는 미주 만들기·지우기 command가, version 1~8에는 개체
- * 앞·뒤 합성 caret anchor가 없었다.
+ * 앞·뒤 합성 caret anchor가, version 1~9에는 합성 caret을 기준으로 한 표 command가 없었다.
  */
 interface RecoveryJournalVersionSpec {
   commandTypes: ReadonlySet<string>
   tableCaretAnchors: boolean
   objectCaretAnchors?: boolean
+  /** 표 command(`replace-table-fragment`·`patch-table-fragment`)의 기준 anchor가 합성 caret일 수 있다(version 10). */
+  syntheticTableAnchors?: boolean
 }
 
 const ENDNOTE_COMMAND_TYPES: ReadonlySet<string> = new Set(['insert-endnote', 'delete-endnote'])
@@ -258,7 +265,8 @@ const VERSION_SPECS: ReadonlyMap<number, RecoveryJournalVersionSpec> = new Map([
   [6, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [7, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
   [8, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true }],
-  [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true, objectCaretAnchors: true }]
+  [9, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true, objectCaretAnchors: true }],
+  [RECOVERY_JOURNAL_VERSION, { commandTypes: FORWARD_EDIT_COMMAND_TYPES, tableCaretAnchors: true, objectCaretAnchors: true, syntheticTableAnchors: true }]
 ])
 
 /** 이 앱이 읽어 replay할 수 있는 기록 형식 version. */
@@ -321,7 +329,17 @@ function isTransaction(value: unknown, spec: RecoveryJournalVersionSpec): value 
     Number.isFinite(value['timestamp']) &&
     (value['timestamp'] as number) >= 0 &&
     (spec.tableCaretAnchors || !usesAnchor(value, isTableCaretAnchorId)) &&
-    (spec.objectCaretAnchors === true || !usesAnchor(value, isObjectCaretAnchorId))
+    (spec.objectCaretAnchors === true || !usesAnchor(value, isObjectCaretAnchorId)) &&
+    (spec.syntheticTableAnchors === true || !usesSyntheticTableAnchor(value))
+  )
+}
+
+/** 표 command가 합성 caret(빈 문단·표·개체 앞뒤)을 기준 anchor로 쓰는지. version 10 전 편집은 만들 수 없었다. */
+function usesSyntheticTableAnchor(value: Record<string, unknown>): boolean {
+  return (value['commands'] as Array<Record<string, unknown>>).some((command) =>
+    (command['type'] === 'patch-table-fragment' || command['type'] === 'replace-table-fragment') &&
+    (isSyntheticCaretAnchorId(command['textNodeId'] as string) ||
+      (typeof command['replacementTextNodeId'] === 'string' && isSyntheticCaretAnchorId(command['replacementTextNodeId'])))
   )
 }
 

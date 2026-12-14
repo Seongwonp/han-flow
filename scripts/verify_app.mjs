@@ -24,7 +24,10 @@ const EDIT_TARGETS = ['table-caret', 'table-caret-after', 'object-caret', 'objec
 const editTarget = process.env.HAN_FLOW_VERIFY_EDIT_TARGET
 const noteInsertTarget = NOTE_INSERT_TARGETS.includes(editTarget)
 const styleProbe = process.env.HAN_FLOW_VERIFY_STYLE === '1'
-const tableStructureProbe = process.env.HAN_FLOW_VERIFY_TABLE_STRUCTURE === '1'
+// 표 구조 E2E: `1`은 글자 셀 표(행·열·셀 병합·분할), `textless`는 글자 칸 없는 표(수식·그림·빈 문단 셀 caret에서 행·열, 2단계).
+const tableStructureMode = process.env.HAN_FLOW_VERIFY_TABLE_STRUCTURE
+const textlessTable = tableStructureMode === 'textless'
+const tableStructureProbe = tableStructureMode === '1' || textlessTable
 // 찾아 바꾸기 E2E(JSON {query, replacement, expected?: {found, skipped}}): Ctrl+H → 모두 바꾸기 → 실행 취소 → 다시 실행.
 const replaceProbe = process.env.HAN_FLOW_VERIFY_REPLACE ? JSON.parse(process.env.HAN_FLOW_VERIFY_REPLACE) : undefined
 const editSave = process.env.HAN_FLOW_VERIFY_EDIT_SAVE === '1'
@@ -183,7 +186,7 @@ async function launch(output, userData, options = {}) {
         ...(interactive && editCell ? { HAN_FLOW_VISUAL_EDIT_CELL: '1' } : {}),
         ...(interactive && editTarget ? { HAN_FLOW_VISUAL_EDIT_TARGET: editTarget } : {}),
         ...(interactive && styleProbe ? { HAN_FLOW_VISUAL_STYLE_PROBE: '1' } : {}),
-        ...(interactive && tableStructureProbe ? { HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE: '1' } : {}),
+        ...(interactive && tableStructureProbe ? { HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE: tableStructureMode } : {}),
         ...(interactive && replaceProbe ? { HAN_FLOW_VISUAL_REPLACE_PROBE: JSON.stringify({ query: replaceProbe.query, replacement: replaceProbe.replacement }) } : {}),
         ...(interactive && options.saveDestination ? { HAN_FLOW_EDIT_SAVE_PATH: options.saveDestination } : {}),
         ...(interactive && options.autoSave ? { HAN_FLOW_VISUAL_AUTO_SAVE: '1' } : {}),
@@ -439,16 +442,18 @@ try {
     tableStructureProbe && !state.editingProbe ? '표 구조 probe 결과가 없음' : undefined,
     ...(replaceProbe ? replaceProbeFailures(state.editingProbe, replaceProbe.expected) : []),
     tableStructureProbe && state.editingProbe?.probeError ? `표 구조 probe 오류: ${state.editingProbe.probeError}` : undefined,
-    tableStructureProbe && state.editingProbe?.mode !== 'table-structure' ? '표 구조 probe mode 불일치' : undefined,
+    tableStructureProbe && state.editingProbe?.mode !== (textlessTable ? 'table-structure-textless' : 'table-structure') ? '표 구조 probe mode 불일치' : undefined,
     tableStructureProbe && !state.editingProbe?.tableTabMarked ? '표 안 caret에서 표 탭 표시가 없거나 탭이 바뀜' : undefined,
     tableStructureProbe && !state.editingProbe?.rowInserted ? '표 행 추가 검증 불일치' : undefined,
     tableStructureProbe && !state.editingProbe?.rowDeleted ? '표 행 삭제 검증 불일치' : undefined,
     tableStructureProbe && !state.editingProbe?.columnInserted ? '표 열 추가 검증 불일치' : undefined,
     tableStructureProbe && !state.editingProbe?.columnDeleted ? '표 열 삭제 검증 불일치' : undefined,
-    tableStructureProbe && !state.editingProbe?.cellMerged ? '표 셀 병합 검증 불일치' : undefined,
-    tableStructureProbe && !state.editingProbe?.cellSplit ? '표 셀 분할 검증 불일치' : undefined,
-    tableStructureProbe && !state.editingProbe?.splitUndoRestoredMerge ? '표 셀 분할 undo 검증 불일치' : undefined,
-    tableStructureProbe && !state.editingProbe?.splitRedoRestored ? '표 셀 분할 redo 검증 불일치' : undefined,
+    tableStructureProbe && !textlessTable && !state.editingProbe?.cellMerged ? '표 셀 병합 검증 불일치' : undefined,
+    tableStructureProbe && !textlessTable && !state.editingProbe?.cellSplit ? '표 셀 분할 검증 불일치' : undefined,
+    tableStructureProbe && !textlessTable && !state.editingProbe?.splitUndoRestoredMerge ? '표 셀 분할 undo 검증 불일치' : undefined,
+    tableStructureProbe && !textlessTable && !state.editingProbe?.splitRedoRestored ? '표 셀 분할 redo 검증 불일치' : undefined,
+    textlessTable && !state.editingProbe?.restored ? '글자 없는 표 실행 취소 뒤 행·열·caret 수가 원래와 다름' : undefined,
+    textlessTable && !state.editingProbe?.emptyCellRowInserted ? '글자 없는 표 빈 셀 caret 행 추가 검증 불일치' : undefined,
     editSave && !crashRecovery && !state.editingProbe?.saveStatusMatches ? 'Save As 상태 표시 불일치' : undefined,
     editSave && !crashRecovery && !state.editingProbe?.dirtyCleared ? 'Save As 뒤 dirty 상태가 해제되지 않음' : undefined,
     crashRecovery && !state.crashReport?.journalsBeforeKill?.length ? '강제 종료 전 복구 기록이 디스크에 없음' : undefined,
@@ -482,8 +487,8 @@ try {
     verifiesSavedFile && savedState && overlappingObjects(savedState).length ? `Save As 결과 본문 글과 겹치는 자리 차지 개체: ${overlappingObjects(savedState).join(', ')}` : undefined,
     verifiesSavedFile && savedState?.footnotePlacement?.mismatched?.length ? `Save As 결과 각주가 번호 표시와 다른 쪽에 있음: ${savedState.footnotePlacement.mismatched.join(', ')}` : undefined,
     verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.rows !== 3 ? '표 구조 저장본 행 수 불일치' : undefined,
-    verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.columns !== 3 ? '표 구조 저장본 열 수 불일치' : undefined,
-    verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.rowCellCounts?.[1] !== 3 ? '표 구조 저장본 분할 cell 수 불일치' : undefined,
+    verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.columns !== (textlessTable ? 2 : 3) ? '표 구조 저장본 열 수 불일치' : undefined,
+    verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.rowCellCounts?.[1] !== (textlessTable ? 2 : 3) ? '표 구조 저장본 분할 cell 수 불일치' : undefined,
     verifiesSavedFile && tableStructureProbe && savedState?.tableTopologies?.[0]?.columnSpans?.some((span) => span !== 1) ? '표 구조 저장본에 예상하지 않은 span이 남음' : undefined
   ]).filter(Boolean)
   const result = {

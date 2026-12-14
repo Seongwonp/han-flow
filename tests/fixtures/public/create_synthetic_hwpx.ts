@@ -1446,6 +1446,39 @@ export function createObjectOnlyParagraphHwpx(directory: string, fileName = 'han
 }
 
 /**
+ * 글자 칸(`hp:t`)이 하나도 없는 표의 행·열 편집 검증용 합성 문서(직접 작성, 개인정보 없음, 2단계 2026-12-15). A4 한 쪽.
+ * 문단 순서 번호(`#hp:p:N`): 0 제목, 1 표 문단(2×2 표: 셀 문단 2 수식만, 3 빈 문단, 4 그림만, 5 빈 문단), 6 끝 문단.
+ * 셀 caret은 수식·그림 앞뒤 합성 caret(`#hp:p:N:object-before|after`)과 빈 문단 합성 caret(`#hp:p:N:empty`)뿐이다.
+ */
+export const TEXTLESS_TABLE_TEXTS = { title: '글자 없는 표 시험 문서', after: '표 뒤 끝 문단' } as const
+
+/** 글자 없는 표 셀 문단의 `paragraphOrdinal`(위 설명 순서). */
+export const TEXTLESS_TABLE_ORDINALS = { equation: 2, firstEmpty: 3, picture: 4, secondEmpty: 5 } as const
+
+const textlessCell = (row: number, column: number, body: string) =>
+  `<hp:tc borderFillIDRef="1" header="0"><hp:subList vertAlign="TOP"><hp:p paraPrIDRef="0">${body}</hp:p></hp:subList><hp:cellAddr colAddr="${column}" rowAddr="${row}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="15000" height="2000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc>`
+const textlessTable = `<hp:tbl id="textless-table" rowCnt="2" colCnt="2" pageBreak="CELL" repeatHeader="0"><hp:sz width="30000" height="4000"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+  `<hp:tr>${textlessCell(0, 0, `<hp:run charPrIDRef="0">${objectOnlyEquation(8201, 'a over b')}</hp:run>`)}${textlessCell(0, 1, '<hp:run charPrIDRef="0"/>')}</hp:tr>` +
+  `<hp:tr>${textlessCell(1, 0, `<hp:run charPrIDRef="0">${objectPicture(8202)}</hp:run>`)}${textlessCell(1, 1, '<hp:run charPrIDRef="0"/>')}</hp:tr></hp:tbl>`
+const textlessTableSection = `<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${a4SecPr}</hp:run><hp:run charPrIDRef="0"><hp:t>${TEXTLESS_TABLE_TEXTS.title}</hp:t></hp:run>`, 0)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0">${textlessTable}</hp:run>`, 1600, 4000)}
+  ${objectParagraphXml(`<hp:run charPrIDRef="0"><hp:t>${TEXTLESS_TABLE_TEXTS.after}</hp:t></hp:run>`, 6000)}
+</hs:sec>`
+
+export function createTextlessTableHwpx(directory: string, fileName = 'han-flow-textless-table.hwpx'): string {
+  const path = join(directory, fileName)
+  const zip = new AdmZip(undefined, { noSort: true })
+  addMimetype(zip)
+  zip.addFile('Contents/header.xml', Buffer.from(header))
+  zip.addFile('Contents/section0.xml', Buffer.from(textlessTableSection))
+  zip.addFile('BinData/image1.png', transparentPng)
+  zip.writeZip(path)
+  return path
+}
+
+/**
  * 빈 문단 Backspace·Delete와 그림·표 문단 경계 합치기 검증용 합성 문서(직접 작성, 개인정보 없음, 2단계 2026-12-14). A4 한 쪽.
  * 문단 순서 번호(`#hp:p:N`): 0 제목(구역 정의), 1 글자 가, 2 빈 문단, 3 글자 나, 4 그림만 든 문단, 5 글자 다, 6 표만 든 문단(셀 문단
  * 7 셀 첫, 8 빈 셀 문단, 9 셀 끝), 10 글자 라, 11 글자와 그림(그림으로 끝남), 12 글자 바, 13 쪽 나누기가 걸린 빈 문단, 14 글자 사,

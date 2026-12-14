@@ -432,7 +432,11 @@ function captureVisualState(window: BrowserWindow): void {
     (editCellEnabled ? 'HWPX 표 셀 편집' : 'HWPX 문단 편집')
   const editSurfaceKind = editTarget && editTargetLabels[editTarget] ? editTarget : editCellEnabled ? 'table-cell' : 'paragraph'
   const styleProbeEnabled = testValue('HAN_FLOW_VISUAL_STYLE_PROBE') === '1'
-  const tableStructureProbeEnabled = testValue('HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE') === '1'
+  // 표 구조 E2E: `1`은 글자 셀 표(행·열 넣기·지우기·셀 병합·분할), `textless`는 글자 칸 없는 표(수식·그림·빈 문단 셀 caret에서
+  // 행·열 넣기·지우기, 2단계 2026-12-15).
+  const tableStructureProbeMode = testValue('HAN_FLOW_VISUAL_TABLE_STRUCTURE_PROBE')
+  const tableStructureProbeEnabled = tableStructureProbeMode === '1' || tableStructureProbeMode === 'textless'
+  const textlessTableProbe = tableStructureProbeMode === 'textless'
   // 찾아 바꾸기 E2E(JSON {query, replacement}): 편집을 시작해 Ctrl+H로 찾기 막대를 열고 모두 바꾸기 → 실행 취소 → 다시 실행.
   const replaceProbe = parseReplaceProbe(testValue('HAN_FLOW_VISUAL_REPLACE_PROBE'))
   const autoSaveEdit = testValue('HAN_FLOW_VISUAL_AUTO_SAVE') === '1'
@@ -641,6 +645,131 @@ function captureVisualState(window: BrowserWindow): void {
       })()`).catch((reason) => ({
         mode: 'replace',
         probeError: reason instanceof Error ? reason.message : String(reason)
+      }))
+      setTimeout(() => void captureWhenReady(), 250)
+      return
+    }
+    if (!editTriggered && textlessTableProbe) {
+      editTriggered = true
+      stableSamples = 0
+      previousSignature = ''
+      editProbe = await window.webContents.executeJavaScript(`(async () => {
+        let phase = 'edit-button'
+        const setPhase = (value) => {
+          phase = value
+          console.error('HAN_FLOW_E2E_PHASE ' + value)
+        }
+        const waitFor = async (predicate, timeout = 30000) => {
+          const started = performance.now()
+          while (performance.now() - started < timeout) {
+            const result = predicate()
+            if (result) return result
+            await new Promise((resolve) => setTimeout(resolve, 25))
+          }
+          throw new Error('글자 없는 표 E2E 조건 대기 시간이 초과되었습니다: ' + phase)
+        }
+        ${RIBBON_E2E_HELPERS}
+        const button = (label) => document.querySelector('[aria-label="' + label + '"]')
+        const table = () => document.querySelector('.viewer-page .viewer-table')
+        const rowCount = () => table()?.querySelectorAll(':scope > tbody > tr').length ?? 0
+        const columnCount = () => table()?.querySelectorAll(':scope > colgroup > col').length ?? 0
+        const waitButton = async (label) => {
+          await revealRibbonControl(label)
+          return waitFor(() => {
+            const candidate = button(label)
+            return candidate && !candidate.disabled && !candidate.closest('[role="tabpanel"]')?.hidden ? candidate : undefined
+          })
+        }
+        const click = async (label, nextPhase, predicate) => {
+          setPhase(nextPhase)
+          ;(await waitButton(label)).click()
+          await waitFor(predicate)
+        }
+        // 표 셀 안 caret 입력 칸("HWPX 표 셀 …"·"HWPX 그림 옆 글자 편집"): 수식 앞 합성 caret 칸(.viewer-object-caret-before 안)
+        // 또는 빈 셀 문단 칸.
+        const cellSurfaces = () => Array.from(table()?.querySelectorAll('[aria-label^="HWPX 표 셀"], [aria-label="HWPX 그림 옆 글자 편집"]') ?? [])
+        const focusCaret = async (objectCaret) => {
+          const surface = await waitFor(() => {
+            const candidate = cellSurfaces().find((item) => objectCaret
+              ? Boolean(item.closest('.viewer-object-caret-before'))
+              : !item.closest('.viewer-object-caret'))
+            return candidate?.dataset.inputReady === 'true' ? candidate : undefined
+          })
+          surface.focus()
+          surface.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+          await waitFor(() => !button('아래에 표 행 추가')?.disabled)
+        }
+        const editButton = await waitFor(() => button('HWPX 편집 시작'))
+        editButton.click()
+        setPhase('editable-cell')
+        await waitFor(() => document.querySelector('.viewer-editing-badge'))
+        const activeTabAfterStart = selectedRibbonTab()
+        const textCount = () => cellSurfaces().length
+        await focusCaret(true)
+        const tableTabMarked = selectedRibbonTab() === activeTabAfterStart &&
+          ribbonTab('표')?.dataset.context === 'table' &&
+          Boolean(ribbonTab('표')?.querySelector('.viewer-ribbon-tab-badge'))
+        const original = { rows: rowCount(), columns: columnCount(), carets: textCount() }
+
+        // 수식 앞 caret: 행 넣기·실행 취소·다시 실행·실행 취소, 열 넣기·실행 취소, 행 지우기·실행 취소, 열 지우기·실행 취소.
+        await click('아래에 표 행 추가', 'row-insert', () => rowCount() === original.rows + 1)
+        const rowInserted = rowCount() === original.rows + 1
+        await click('실행 취소', 'row-insert-undo', () => rowCount() === original.rows)
+        await click('다시 실행', 'row-insert-redo', () => rowCount() === original.rows + 1)
+        await click('실행 취소', 'row-insert-reset', () => rowCount() === original.rows)
+        await click('오른쪽에 표 열 추가', 'column-insert', () => columnCount() === original.columns + 1)
+        const columnInserted = columnCount() === original.columns + 1
+        await click('실행 취소', 'column-insert-undo', () => columnCount() === original.columns)
+        await click('현재 표 행 삭제', 'row-delete', () => rowCount() === original.rows - 1)
+        const rowDeleted = rowCount() === original.rows - 1
+        await click('실행 취소', 'row-delete-undo', () => rowCount() === original.rows)
+        await click('현재 표 열 삭제', 'column-delete', () => columnCount() === original.columns - 1)
+        const columnDeleted = columnCount() === original.columns - 1
+        await click('실행 취소', 'column-delete-undo', () => columnCount() === original.columns)
+        const restored = rowCount() === original.rows && columnCount() === original.columns && textCount() === original.carets
+
+        // 빈 셀 caret에서 행 넣기(저장본에 남긴다).
+        setPhase('empty-cell')
+        await focusCaret(false)
+        await click('아래에 표 행 추가', 'empty-row-insert', () => rowCount() === original.rows + 1)
+        const emptyCellRowInserted = rowCount() === original.rows + 1 && columnCount() === original.columns
+
+        let saveStatusMatches
+        let dirtyCleared
+        if (${autoSaveEdit}) {
+          setPhase('save-button')
+          const saveButton = await waitButton('HWPX 변경본 저장')
+          saveButton.click()
+          setPhase('save-complete')
+          await waitFor(() => document.querySelector('.viewer-status')?.textContent?.includes('저장 완료'))
+          saveStatusMatches = document.querySelector('.viewer-status')?.textContent?.includes('표 구조') &&
+            /Preview (?:갱신 안 됨|없음)/.test(document.querySelector('.viewer-status')?.textContent ?? '')
+          dirtyCleared = !document.querySelector('.viewer-status')?.textContent?.includes('저장 안 됨') && saveButton.disabled
+        }
+        return {
+          mode: 'table-structure-textless',
+          surface: 'table-cell',
+          activeTabAfterStart,
+          tableTabMarked,
+          original,
+          final: { rows: rowCount(), columns: columnCount(), carets: textCount() },
+          rowInserted,
+          columnInserted,
+          rowDeleted,
+          columnDeleted,
+          restored,
+          emptyCellRowInserted,
+          saveStatusMatches,
+          dirtyCleared
+        }
+      })()`).catch(async (reason) => ({
+        probeError: reason instanceof Error ? reason.message : String(reason),
+        diagnostics: await window.webContents.executeJavaScript(`({
+          status: document.querySelector('.viewer-status')?.textContent,
+          rows: document.querySelector('.viewer-page .viewer-table')?.querySelectorAll(':scope > tbody > tr').length,
+          columns: document.querySelector('.viewer-page .viewer-table')?.querySelectorAll(':scope > colgroup > col').length,
+          enabledButtons: Array.from(document.querySelectorAll('.viewer-ribbon-controls button:not(:disabled)')).map((button) => button.getAttribute('aria-label'))
+        })`)
       }))
       setTimeout(() => void captureWhenReady(), 250)
       return

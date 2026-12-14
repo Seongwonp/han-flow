@@ -404,6 +404,8 @@ interface EmptyParagraphState {
   objectAnchors: readonly HwpxEmptyParagraphAnchor[]
   /** 표·개체 앞뒤 caret 대상(문단 순서 번호별, `kind`로 구분한다). */
   tableTargets: Map<number, TableCaretTarget<SourceElement>>
+  /** `hp:p` element → 문단 순서 번호. 처음 쓸 때 만든다({@link hwpxParagraphCaret}). */
+  ordinals?: Map<SourceElement, number>
 }
 
 /**
@@ -646,6 +648,40 @@ export function locateHwpxEmptyParagraph(
   if (!target) return undefined
   const anchor = empty.anchors.find((candidate) => candidate.paragraphOrdinal === parsed.paragraphOrdinal)!
   return { tree: state.tree, paragraph: target.paragraph, run: target.run, anchor }
+}
+
+/**
+ * @internal 합성 caret anchor(빈 문단·표 앞뒤·개체 앞뒤)가 가리키는 문단(`hp:p`)과 section tree. 없으면 undefined.
+ * 표 구조 command가 글자 없는 셀의 caret으로 표를 찾을 때 쓴다.
+ */
+export function locateHwpxCaretParagraph(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  textNodeId: string
+): { tree: SourceTree; paragraph: SourceElement } | undefined {
+  const located = parseEmptyParagraphAnchorId(textNodeId)
+    ? locateHwpxEmptyParagraph(sourcePackage, sectionPath, textNodeId)
+    : locateHwpxBesideCaret(sourcePackage, sectionPath, textNodeId)
+  return located && { tree: located.tree, paragraph: located.paragraph }
+}
+
+/**
+ * @internal `hp:p` element의 section 안 문단 순서 번호(합성 anchor의 paragraphOrdinal, tree에 없으면 -1)와 그 문단의 첫 합성
+ * caret 접미사(빈 문단 `:empty`, 표·개체 앞(없으면 뒤) `:table-before`·`:object-after` 등. 합성 caret이 없으면 undefined).
+ */
+export function hwpxParagraphCaret(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  paragraph: SourceElement
+): { ordinal: number; suffix?: string } {
+  const { empty } = emptyParagraphState(sourcePackage, sectionPath)
+  if (!empty.ordinals) empty.ordinals = new Map(empty.paragraphs.map((candidate, ordinal) => [candidate, ordinal]))
+  const ordinal = empty.ordinals.get(paragraph) ?? -1
+  if (ordinal < 0) return { ordinal }
+  if (empty.targets.has(ordinal)) return { ordinal, suffix: ':empty' }
+  const beside = empty.tableTargets.get(ordinal)
+  if (beside && (beside.before || beside.after)) return { ordinal, suffix: `:${beside.kind}-${beside.before ? 'before' : 'after'}` }
+  return { ordinal }
 }
 
 /**

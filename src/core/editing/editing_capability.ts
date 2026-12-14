@@ -987,9 +987,9 @@ export function editingCapabilities(
     cellStyle: !structuralCell || !focus.cellStyleId
       ? unavailable('TABLE_CELL_STRUCTURE')
       : { available: true },
-    // 행·열 command는 `hp:t`가 있는 셀 글자에서 연다(빈 문단·표 앞뒤 합성 anchor는 표 anchor로 쓸 수 없다).
-    tableStructure: tableCell && anchor.tableStructureEditable === true && focus.tableStructureEditable === true &&
-      !emptyParagraph && !tableCaret && !objectCaret
+    // 행·열 command는 셀 글자와 글자 없는 셀 문단의 합성 caret(빈 문단·수식·그림 앞뒤)에서 연다(2단계, 글자 없는 표). 편집 코어
+    // (`table_patch.ts` `locateTable`)가 그 caret의 셀 문단으로 표를 찾는다. 표 앞뒤 caret은 표 바깥 문단이라 열지 않는다.
+    tableStructure: tableCell && anchor.tableStructureEditable === true && focus.tableStructureEditable === true && !tableCaret
       ? { available: true }
       : unavailable('TABLE_CELL_STRUCTURE'),
     footnote: note(),

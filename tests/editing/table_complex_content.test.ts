@@ -190,12 +190,15 @@ describe('복합 콘텐츠 셀이 있는 표의 행·열(2단계 C1)', () => {
     }
     // 셀 모양·병합(셀 구조)은 단순 텍스트 셀에서만 연다.
     expect(editingCapabilities(document, caretAt(source, '그림 뒤')).cellStyle.available).toBe(false)
-    // 빈 문단 합성 anchor는 표 anchor로 쓸 수 없다.
+    // 셀 안 빈 문단 합성 anchor도 표 anchor로 쓴다(글자 없는 표, 2단계). capability가 열면 편집 코어도 받는다.
     const empty = listEditingAnchorContexts(document).find((context) => context.emptyParagraph && context.tableStructureEditable)
     expect(empty).toBeDefined()
-    expect(editingCapabilities(document, {
+    const emptyCaret = {
       sectionPath: SECTION, anchorTextNodeId: empty!.textNodeId, anchorOffset: 0, focusTextNodeId: empty!.textNodeId, focusOffset: 0
-    }).tableStructure).toEqual({ available: false, reason: 'TABLE_CELL_STRUCTURE' })
+    }
+    expect(editingCapabilities(document, emptyCaret).tableStructure).toEqual({ available: true })
+    expect(() => planInsertTableRowAfter(source, emptyCaret)).not.toThrow()
+    expect(() => planInsertTableColumnAfter(source, emptyCaret)).not.toThrow()
   })
 })
 

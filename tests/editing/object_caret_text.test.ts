@@ -21,6 +21,7 @@ import { createEditorSelection, EditorSelection } from '../../src/core/editing/s
 import { applyCharacterStyleCommand, applyParagraphStyleCommand } from '../../src/core/editing/style_patch'
 import { parseSourceTree } from '../../src/core/editing/source_tree'
 import { besideCaretTarget, tableCaretTarget } from '../../src/core/editing/table_caret'
+import { planInsertTableRowAfter } from '../../src/core/editing/table_patch'
 import {
   applyReplaceTextCommand,
   HwpxEditConflictError,
@@ -175,7 +176,9 @@ describe('수식·그림만 든 문단의 개체 앞·뒤 합성 caret(2단계)'
       expect(capability.characterStyle).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
       expect(capability.paragraphStyle).toEqual({ available: false, reason: 'PARAGRAPH_HAS_OBJECT' })
       expect(capability.footnote.available).toBe(false)
-      expect(capability.tableStructure.available).toBe(false)
+      // 표 셀 개체 caret은 표 행·열 command의 기준이 된다(글자 없는 표, 2단계). 연 것은 편집 코어도 받는다.
+      expect(capability.tableStructure.available).toBe(context.structure === 'TABLE_CELL_TEXT')
+      if (capability.tableStructure.available) expect(() => planInsertTableRowAfter(source, caret(context.textNodeId))).not.toThrow()
       expect(() => applyReplaceTextCommand(source, { type: 'replace-text', revision: source.revision, sectionPath, textNodeId: context.textNodeId, from: 0, to: 0, insert: '가' }))
         .not.toThrow()
       expect(() => planSplitParagraph(source, caret(context.textNodeId))).not.toThrow()

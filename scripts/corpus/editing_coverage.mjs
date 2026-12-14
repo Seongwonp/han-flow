@@ -98,7 +98,8 @@ function collectRawStructure(sectionPath, nodes, structure) {
     let next = context
     if (SPECIAL_CONTAINERS[node.name] && !context.special) next = { ...next, special: SPECIAL_CONTAINERS[node.name] }
     if (node.name === 'hp:tbl') {
-      const table = { cells: [] }
+      // `special`: 머리말·꼬리말·각주·글상자 같은 특수 영역 안 표(그 영역 이름). anchor가 없는 표의 하위 사유에 쓴다.
+      const table = { cells: [], special: next.special }
       structure.tables.push(table)
       next = { ...next, table }
     } else if (node.name === 'hp:tc') {
@@ -669,17 +670,31 @@ export async function measureEditingCoverage(path) {
   //    `NO_SAFE_CELL_SELECTION:<이유>`(`tableStructureBlockers` 순서로 `+` 연결, 글자 anchor가 없으면 `no-anchor`)로 센다.
   //    capability가 연 셀에서 코어가 행 추가를 거부하면 `tableStructureMismatch`다(열 추가는 열 너비가 행마다 다른 표를
   //    코어만 거부하므로 세지 않는다).
+  //    글자 칸이 없는 셀 문단은 합성 caret(빈 문단·개체 앞뒤)도 후보다(2단계, 글자 없는 표). 셀 글자를 먼저 본다.
+  //    anchor가 하나도 없는 표는 `no-anchor:<이유>`로 나눠 센다: 특수 영역 안 표는 그 영역(`headerFooter` 등), 셀 문단이 모두
+  //    안쪽 표만 든 표는 `nested-table-only`, 나머지는 `no-caret`(사유 code만 남기고 문서 내용은 남기지 않는다).
   for (const table of structure.tables) {
     let run
     for (const candidate of table.cells) {
       run = candidate.runs.find((item) => runState.get(item.textNodeId)?.capabilities?.tableStructure?.available)
       if (run) break
     }
+    const carets = run ? [] : table.cells.flatMap((cell) => cell.paragraphs)
+      .filter((paragraph) => !paragraph.runs.length && paragraph.node.sourceParagraphOrdinal !== undefined)
+      .flatMap((paragraph) => [
+        core.emptyParagraphAnchorId(paragraph.sectionPath, paragraph.node.sourceParagraphOrdinal),
+        core.objectCaretAnchorId(paragraph.sectionPath, paragraph.node.sourceParagraphOrdinal, 'before'),
+        core.objectCaretAnchorId(paragraph.sectionPath, paragraph.node.sourceParagraphOrdinal, 'after')
+      ].map((textNodeId) => ({ sectionPath: paragraph.sectionPath, textNodeId })))
+      .filter((item) => tableBlockers.has(item.textNodeId))
+    if (!run) {
+      run = carets.find((item) => core.editingCapabilities(sectionViews.get(item.sectionPath), collapsed(item.sectionPath, item.textNodeId)).tableStructure.available)
+    }
     let reason
     if (!run) {
-      const anchoredRun = table.cells.flatMap((candidate) => candidate.runs).find((item) => tableBlockers.has(item.textNodeId))
+      const anchoredRun = [...table.cells.flatMap((candidate) => candidate.runs), ...carets].find((item) => tableBlockers.has(item.textNodeId))
       const blockers = anchoredRun ? tableBlockers.get(anchoredRun.textNodeId) : undefined
-      reason = `NO_SAFE_CELL_SELECTION:${!anchoredRun ? 'no-anchor' : blockers.length ? blockers.join('+') : 'cell'}`
+      reason = `NO_SAFE_CELL_SELECTION:${!anchoredRun ? `no-anchor:${noAnchorReason(table)}` : blockers.length ? blockers.join('+') : 'cell'}`
     } else {
       const selection = collapsed(run.sectionPath, run.textNodeId)
       const rowReason = attempt('table_patch', () => core.planInsertTableRowAfter(sourcePackage, selection))
@@ -702,6 +717,15 @@ export async function measureEditingCoverage(path) {
       Object.entries(rejections).map(([stage, histogram]) => [stage, sortedObject(histogram)])
     )
   }
+}
+
+/** anchor가 하나도 없는 표의 하위 사유(문서 내용 없이 구조만 본다). */
+function noAnchorReason(table) {
+  if (table.special) return table.special
+  const tableOnly = table.cells.length > 0 && table.cells.every((cell) => !cell.runs.length && cell.paragraphs.length > 0 &&
+    cell.paragraphs.every((paragraph) => !paragraph.runs.length && paragraph.node.children.some((child) =>
+      child.name === 'hp:run' && child.children.some((item) => item.name === 'hp:tbl'))))
+  return tableOnly ? 'nested-table-only' : 'no-caret'
 }
 
 const SUM_KEYS = [

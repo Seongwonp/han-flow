@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 글자 없는 표의 행·열 넣기·지우기
+
+- 글자 칸이 하나도 없는 표(셀이 빈 문단·수식·그림만)도 셀 문단의 합성 caret(`#hp:p:N:empty`·`#hp:p:N:object-before|after`)을 기준으로 행·열 넣기·지우기를 받음(capability `tableStructure`와 코어 `locateTable`이 같이 엶, 표 앞뒤 caret은 막음). 새 셀은 글자 칸 없는 빈 문단이라 원래 표에 없던 `hp:t`를 더하지 않고, 실행 취소는 원본 bytes. 복구 기록 version 10(이전 version 기록에서 합성 caret을 기준으로 한 표 command는 거부). 실제 문서 표 구조 218 → 223/230, 불일치 0. 머리말·꼬리말 안 표 6은 읽기 전용으로 두고, 셀이 안쪽 표만 든 틀 표 1은 caret이 없어 막음(알려진 제한). 편집 coverage는 `no-anchor`를 하위 사유로 나눔. 합성 fixture `createTextlessTableHwpx`, test `table_textless.test.ts`, verify:matrix textless-table 시나리오
+
 ### 빈 문단 Backspace·Delete와 그림·표 문단 경계 합치기
 
 - 빈 문단에서 Backspace·Delete를 하면 그 문단만 지우고 caret을 앞 문단 끝·뒤 문단 맨 앞(표·개체 앞뒤 합성 caret 포함)으로 옮기며, 그림·표·수식만 든 문단과 글자 문단의 경계 Backspace·Delete는 뒤 문단 run을 원문 그대로 앞 문단에 옮겨 합침(앞 문단 모양 유지, `paragraphMergeDecision`을 코어·capability가 같이 씀). 표 둘을 한 문단에 넣는 합치기, 개체끼리 맞닿는 합치기, 구역 정의가 든 문단을 앞 문단에 합치기, 쪽·단 나누기가 걸린 빈 문단, 머리말·꼬리말·각주·글상자의 그림·표 문단은 거절. 복구 기록 형식은 그대로(version 9).

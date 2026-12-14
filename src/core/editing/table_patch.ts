@@ -1,13 +1,16 @@
 import { createHash } from 'crypto'
 import { HwpxSourcePackage } from '../parser/source_package'
 import { EditorSelection, normalizeEditorSelection } from './selection'
+import { isSyntheticCaretAnchorId, parseBesideCaretAnchorId, parseEmptyParagraphAnchorId } from './empty_paragraph_anchor'
 import { TableCellSelection } from './table_cell_selection'
 import {
   HwpxEditConflictError,
   HwpxLossReport,
+  hwpxParagraphCaret,
   hwpxTextOrdinal,
   invalidateHwpxTextIndex,
   listHwpxTextAnchors,
+  locateHwpxCaretParagraph,
   locateHwpxTextElement
 } from './text_patch'
 import { buildLossReport } from './xml_scan'
@@ -112,9 +115,21 @@ export type TablePatchResult =
   | { package: HwpxSourcePackage; inverse: TableFragmentCommand; lossReport: HwpxLossReport; changed: true }
   | { package: HwpxSourcePackage; inverse?: undefined; lossReport: HwpxLossReport; changed: false }
 
+/**
+ * 표 command의 기준 caret. 글자 칸(`hp:t`, `#hp:t:N`)이거나, 글자 없는 셀 문단의 합성 caret(`hp:p`, 빈 문단 `#hp:p:N:empty`·개체 앞뒤
+ * `#hp:p:N:object-before|after`)이다. 합성 caret의 id는 문단 순서 번호와 접미사(`suffix`)로 이루어진다.
+ */
+interface TableAnchor {
+  id: string
+  element: SourceElement
+  kind: 'hp:t' | 'hp:p'
+  /** 합성 caret 접미사(`:empty` 등). 글자 칸이면 빈 문자열이다. */
+  suffix: string
+}
+
 interface TableContext {
   tree: SourceTree
-  text: SourceElement
+  anchor: TableAnchor
   cell: SourceElement
   row: SourceElement
   table: SourceElement
@@ -157,16 +172,32 @@ function everyDescendantElement(element: SourceElement, predicate: (element: Sou
 function locateTable(sourcePackage: HwpxSourcePackage, sectionPath: string, textNodeId: string): TableContext {
   // section 경로 검사·오류 message를 전과 같게 하려고 anchor 목록을 먼저 조회한다(package별 cache).
   listHwpxTextAnchors(sourcePackage, sectionPath)
-  const located = locateHwpxTextElement(sourcePackage, sectionPath, textNodeId)
-  if (!located) throw new HwpxEditConflictError('표 anchor를 찾을 수 없습니다.')
-  const { tree, element: text } = located
-  const cell = nearestSourceAncestor(text, 'hp:tc')
+  let tree: SourceTree
+  let anchor: TableAnchor
+  if (isSyntheticCaretAnchorId(textNodeId)) {
+    // 글자 없는 셀(빈 문단·수식·그림만 든 셀)의 합성 caret. 표 셀 문단(`hp:tc > hp:subList > hp:p`)의 caret만 받는다.
+    const located = locateHwpxCaretParagraph(sourcePackage, sectionPath, textNodeId)
+    const parsed = parseEmptyParagraphAnchorId(textNodeId) ?? parseBesideCaretAnchorId(textNodeId)
+    if (!located || !parsed) throw new HwpxEditConflictError('표 anchor를 찾을 수 없습니다.')
+    if (located.paragraph.parent?.name !== 'hp:subList' || located.paragraph.parent.parent?.name !== 'hp:tc') {
+      throw new HwpxEditConflictError('표 행 추가는 일반 표 셀에서만 지원합니다.')
+    }
+    tree = located.tree
+    const suffix = textNodeId.slice(`${sectionPath}#hp:p:${parsed.paragraphOrdinal}`.length)
+    anchor = { id: textNodeId, element: located.paragraph, kind: 'hp:p', suffix }
+  } else {
+    const located = locateHwpxTextElement(sourcePackage, sectionPath, textNodeId)
+    if (!located) throw new HwpxEditConflictError('표 anchor를 찾을 수 없습니다.')
+    tree = located.tree
+    anchor = { id: textNodeId, element: located.element, kind: 'hp:t', suffix: '' }
+  }
+  const cell = nearestSourceAncestor(anchor.element, 'hp:tc')
   const row = cell && nearestSourceAncestor(cell, 'hp:tr')
   const table = row && nearestSourceAncestor(row, 'hp:tbl')
   if (!cell || !row || !table || row.parent !== table || cell.parent !== row) {
     throw new HwpxEditConflictError('표 행 추가는 일반 표 셀에서만 지원합니다.')
   }
-  return { tree, text, cell, row, table }
+  return { tree, anchor, cell, row, table }
 }
 
 function assertSameCell(start: TableContext, end: TableContext, message: string, compareCell = true): void {
@@ -462,17 +493,89 @@ function textNodeId(sectionPath: string, ordinal: number): string {
   return `${sectionPath}#hp:t:${ordinal}`
 }
 
-function shiftTextNodeId(sectionPath: string, id: string, delta: number): string {
-  const prefix = `${sectionPath}#hp:t:`
-  const ordinal = Number(id.slice(prefix.length))
-  if (!id.startsWith(prefix) || !Number.isSafeInteger(ordinal) || ordinal < 0) {
-    throw new HwpxEditConflictError('표 anchor가 올바르지 않습니다.')
-  }
-  return textNodeId(sectionPath, ordinal + delta)
-}
-
 function caret(sectionPath: string, id: string): EditorSelection {
   return { sectionPath, anchorTextNodeId: id, anchorOffset: 0, focusTextNodeId: id, focusOffset: 0 }
+}
+
+/** anchor 종류별 section 안 순서 번호(`hp:t`는 글자 칸 ordinal, `hp:p`는 문단 순서 번호). */
+function elementOrdinal(sourcePackage: HwpxSourcePackage, sectionPath: string, kind: TableAnchor['kind'], element: SourceElement): number {
+  const ordinal = kind === 'hp:t'
+    ? hwpxTextOrdinal(sourcePackage, sectionPath, element)
+    : hwpxParagraphCaret(sourcePackage, sectionPath, element).ordinal
+  if (ordinal < 0) throw new HwpxEditConflictError('표 anchor가 올바르지 않습니다.')
+  return ordinal
+}
+
+function anchorIdOf(sectionPath: string, kind: TableAnchor['kind'], ordinal: number, suffix: string): string {
+  return kind === 'hp:t' ? textNodeId(sectionPath, ordinal) : `${sectionPath}#hp:p:${ordinal}${suffix}`
+}
+
+/**
+ * node(셀·행) 안 첫 caret: 첫 `hp:t`, 글자 칸이 없으면 합성 caret이 있는 첫 문단(빈 문단·개체만 든 셀 문단). 없으면 undefined.
+ * 행·열 삭제 뒤 selection을 옮길 자리를 찾는다.
+ */
+function firstCaret(sourcePackage: HwpxSourcePackage, sectionPath: string, node: SourceElement): Omit<TableAnchor, 'id'> | undefined {
+  const text = findFirstSourceElement(node, 'hp:t')
+  if (text) return { element: text, kind: 'hp:t', suffix: '' }
+  for (const paragraph of findDescendantSourceElements(node, 'hp:p')) {
+    const { suffix } = hwpxParagraphCaret(sourcePackage, sectionPath, paragraph)
+    if (suffix) return { element: paragraph, kind: 'hp:p', suffix }
+  }
+  return undefined
+}
+
+/**
+ * 원래 표 안 caret(`hp:t`·`hp:p`)이 작업용 표 tree를 고친 뒤 갖는 anchor id를 돌려주는 함수. 작업용 tree를 고치기 전에 불러야 한다
+ * (작업용 tree는 원래 표를 다시 parse한 것이라 고치기 전에는 같은 종류 element 순서가 같다). 표 안 element의 section 순서 번호는
+ * 표 첫 element 번호 + 표 안 순서다.
+ */
+function trackAnchor(
+  sourcePackage: HwpxSourcePackage,
+  sectionPath: string,
+  context: TableContext,
+  draft: TableDraft,
+  anchor: Omit<TableAnchor, 'id'>
+): () => string {
+  const originals = findDescendantSourceElements(context.table, anchor.kind)
+  const index = originals.indexOf(anchor.element)
+  if (index < 0) throw new HwpxEditConflictError('표 anchor가 올바르지 않습니다.')
+  const base = elementOrdinal(sourcePackage, sectionPath, anchor.kind, originals[0])
+  const root = draft.map(context.table)
+  const node = findDescendantSourceElements(root, anchor.kind)[index]
+  return () => {
+    const after = findDescendantSourceElements(root, anchor.kind).indexOf(node)
+    if (after < 0) throw new HwpxEditConflictError('편집 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
+    return anchorIdOf(sectionPath, anchor.kind, base + after, anchor.suffix)
+  }
+}
+
+/**
+ * 선택(시작·끝 caret)이 작업용 표 tree를 고친 뒤 갖는 anchor id. 고치기 전에 부르고, 고친 뒤 돌려받은 함수로 locator id와
+ * selection을 만든다. 글자 칸 selection과 합성 caret selection 모두 같은 규칙이다.
+ */
+function trackSelection(
+  sourcePackage: HwpxSourcePackage,
+  selection: EditorSelection,
+  start: TableContext,
+  end: TableContext,
+  draft: TableDraft
+): () => { locator: string; selection: EditorSelection } {
+  const startId = trackAnchor(sourcePackage, selection.sectionPath, start, draft, start.anchor)
+  const endId = end.anchor.element === start.anchor.element
+    ? startId
+    : trackAnchor(sourcePackage, selection.sectionPath, end, draft, end.anchor)
+  return () => {
+    const ids = new Map([[start.anchor.id, startId()], [end.anchor.id, endId()]])
+    const shift = (id: string): string => {
+      const shifted = ids.get(id)
+      if (shifted === undefined) throw new HwpxEditConflictError('표 anchor가 올바르지 않습니다.')
+      return shifted
+    }
+    return {
+      locator: shift(start.anchor.id),
+      selection: { ...selection, anchorTextNodeId: shift(selection.anchorTextNodeId), focusTextNodeId: shift(selection.focusTextNodeId) }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -559,7 +662,7 @@ function isSimpleCell(cell: SourceElement): boolean {
  * 첫 `hp:t`를 비워 두거나(없으면 `<hp:t/>`를 새로 둔다) 나머지 run·개체·제어·안쪽 표·`hp:linesegarray`와 나머지 문단은 모두
  * 버린다. 그래서 새 셀에는 원래 표에 없던 element가 생기지 않는다(`replay_guard`의 표 검사).
  */
-function reduceCellContent(cell: SourceElement): void {
+function reduceCellContent(cell: SourceElement, withText: boolean): void {
   const subList = firstChild(cell, 'hp:subList')
   const paragraph = subList && firstChild(subList, 'hp:p')
   const run = paragraph && firstChild(paragraph, 'hp:run')
@@ -567,6 +670,14 @@ function reduceCellContent(cell: SourceElement): void {
     throw new HwpxEditConflictError('빈 셀로 복제할 문단·run이 없는 셀이 있어 표 행·열을 추가할 수 없습니다.')
   }
   const firstText = firstChild(run, 'hp:t')
+  if (!firstText && !withText) {
+    // 글자 칸이 하나도 없는 표(빈 문단·개체만 든 셀): 새 셀도 글자 칸 없는 빈 문단(한/글의 빈 run)이다. 원래 표에 없던 `hp:t`를
+    // 더하지 않으므로 복구 기록 replay 검사(`replay_guard.ts`)도 그대로 받는다.
+    replaceElementChildren(DETACHED, run, [])
+    replaceElementChildren(DETACHED, paragraph, [run])
+    replaceElementChildren(DETACHED, subList, [paragraph])
+    return
+  }
   const text = firstText ?? parseSourceFragment('<hp:t/>').find(
     (node): node is SourceElement => node.kind === 'element'
   )!
@@ -587,7 +698,9 @@ function cloneEmptyCellContent(tree: SourceTree, source: SourceElement): SourceE
     emptyTexts(cell)
     removeLineSegments(DETACHED, cell)
   } else {
-    reduceCellContent(cell)
+    // 표(가장 가까운 `hp:tbl`)에 글자 칸이 하나도 없으면 새 셀에도 `hp:t`를 만들지 않는다.
+    const table = nearestSourceAncestor(source, 'hp:tbl')
+    reduceCellContent(cell, !table || findFirstSourceElement(table, 'hp:t') !== undefined)
   }
   return cell
 }
@@ -947,19 +1060,17 @@ export function planInsertTableColumnAfter(
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
   const simple = rectangularOrCrossing(context)
-  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-after')
-  const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-after', endContext)
+  const { rows, columnCount, selectedColumnIndex, selectedColumnWidth } = simple
   const selectedCells = uniformColumnCells(context, simple, '행마다 너비가 다른 열은 아직 추가할 수 없습니다.')
   const paragraphId = nextParagraphId(context.tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
   // 병합 표에서 세로 병합 셀이 선택 열을 덮는 행은 복제할 셀이 없다(그 병합 셀의 복제본이 같은 span으로 덮는다).
   const clones = selectedCells.map((cell) => cell && cloneEmptyCell(context, cell, selectedColumnIndex + 1, paragraphId))
-  // 선택 행 위에 새로 끼는 `hp:t`는 복제한 셀(복합 콘텐츠 셀은 빈 문단 하나로 줄였다) 기준으로 센다.
-  const insertedTextsBeforeSelection = clones
-    .slice(0, selectedRowIndex)
-    .reduce((count, cell) => count + (cell ? findDescendantSourceElements(cell, 'hp:t').length : 0), 0)
 
   const { tree } = context
   const draft = draftTable(context)
+  // 선택 행 위에 새로 끼는 `hp:t`·문단만큼 selection 번호가 밀린다(작업용 표 안 순서로 센다).
+  const tracked = trackSelection(sourcePackage, selection, context, endContext, draft)
   const tableSize = firstChild(context.table, 'hp:sz')!
   setSourceAttribute(draft.tree, draft.map(context.table), 'colCnt', String(columnCount + 1))
   setSourceAttribute(
@@ -974,14 +1085,10 @@ export function planInsertTableColumnAfter(
     const clone = clones[rowIndex]
     if (source && clone) insertAfter(draft, draft.map(source), clone)
   })
-  const shift = (id: string): string => shiftTextNodeId(selection.sectionPath, id, insertedTextsBeforeSelection)
+  const after = tracked()
   return {
-    command: fragmentCommand(selection.sectionPath, normalized.start.textNodeId, draft, shift(normalized.start.textNodeId)),
-    selectionAfter: {
-      ...selection,
-      anchorTextNodeId: shift(selection.anchorTextNodeId),
-      focusTextNodeId: shift(selection.focusTextNodeId)
-    }
+    command: fragmentCommand(selection.sectionPath, normalized.start.textNodeId, draft, after.locator),
+    selectionAfter: after.selection
   }
 }
 
@@ -994,7 +1101,7 @@ export function planDeleteTableColumn(
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 삭제는 하나의 표 셀에서만 실행할 수 있습니다.')
   const simple = rectangularOrCrossing(context)
-  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-column')
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-column', endContext)
   const { rows, columnCount, selectedRowIndex, selectedColumnIndex, selectedColumnWidth } = simple
   if (columnCount <= 1) {
     throw new HwpxEditConflictError('표에는 하나 이상의 열이 남아 있어야 합니다.')
@@ -1008,17 +1115,9 @@ export function planDeleteTableColumn(
   const selectedRowCells = children(rows[selectedRowIndex], 'hp:tc')
   const selectedPosition = selectedRowCells.indexOf(context.cell)
   const targetCell = selectedRowCells[selectedPosition + 1] ?? selectedRowCells[selectedPosition - 1]
-  const targetText = targetCell && findFirstSourceElement(targetCell, 'hp:t')
-  if (!targetText) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
   const { sectionPath } = selection
-  const targetOriginalOrdinal = ordinalOf(sourcePackage, sectionPath, targetText)
-  const deletedTextsBeforeTarget = removedCells.reduce(
-    (count, cell) => count + findDescendantSourceElements(cell, 'hp:t').filter(
-      (text) => ordinalOf(sourcePackage, sectionPath, text) < targetOriginalOrdinal
-    ).length,
-    0
-  )
-  const targetTextNodeId = textNodeId(sectionPath, targetOriginalOrdinal - deletedTextsBeforeTarget)
+  const target = targetCell && firstCaret(sourcePackage, sectionPath, targetCell)
+  if (!target) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
   const { tree } = context
   const tableSize = firstChild(context.table, 'hp:sz')!
   const tableWidth = Number(attr(tree, tableSize, 'width'))
@@ -1027,6 +1126,7 @@ export function planDeleteTableColumn(
   }
 
   const draft = draftTable(context)
+  const targetAfter = trackAnchor(sourcePackage, sectionPath, context, draft, target)
   setSourceAttribute(draft.tree, draft.map(context.table), 'colCnt', String(columnCount - 1))
   setSourceAttribute(draft.tree, draft.map(tableSize), 'width', String(tableWidth - selectedColumnWidth))
   rows.forEach((row, rowIndex) => {
@@ -1034,6 +1134,7 @@ export function planDeleteTableColumn(
     const removed = selectedCells[rowIndex]
     if (removed) removeNode(draft.tree, draft.map(removed))
   })
+  const targetTextNodeId = targetAfter()
   return {
     command: fragmentCommand(sectionPath, normalized.start.textNodeId, draft, targetTextNodeId),
     selectionAfter: caret(sectionPath, targetTextNodeId)
@@ -1068,7 +1169,7 @@ export function planInsertTableRowAfter(sourcePackage: HwpxSourcePackage, select
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
   const simple = rectangularOrCrossing(context)
-  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-after')
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-after', endContext)
   const { rows, selectedRowIndex } = simple
   const { row: clone, height: newRowHeight } = cloneEmptyRow(context, selectedRowIndex + 1)
 
@@ -1088,7 +1189,7 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 삭제는 하나의 표 행에서만 실행할 수 있습니다.', false)
   const simple = rectangularOrCrossing(context)
-  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-row')
+  if (!simple) return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'delete-row', endContext)
   const { rows, selectedRowIndex, selectedRowHeight } = simple
   const { tree, row } = context
   const bodyRows = rows.filter((candidate) => children(candidate, 'hp:tc').every(
@@ -1102,24 +1203,20 @@ export function planDeleteTableRow(sourcePackage: HwpxSourcePackage, selection: 
   }
   const selectedBodyIndex = bodyRows.indexOf(row)
   const targetRow = bodyRows[selectedBodyIndex + 1] ?? bodyRows[selectedBodyIndex - 1]
-  const targetText = targetRow && findFirstSourceElement(targetRow, 'hp:t')
-  if (!targetText) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
   const { sectionPath } = selection
-  const deletedTextCount = findDescendantSourceElements(row, 'hp:t').length
-  const targetOriginalOrdinal = ordinalOf(sourcePackage, sectionPath, targetText)
-  const targetTextNodeId = textNodeId(
-    sectionPath,
-    rows.indexOf(targetRow) > selectedRowIndex ? targetOriginalOrdinal - deletedTextCount : targetOriginalOrdinal
-  )
+  const target = targetRow && firstCaret(sourcePackage, sectionPath, targetRow)
+  if (!target) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
 
   if (tableHeight(context) < selectedRowHeight) {
     throw new HwpxEditConflictError('표 전체 높이가 선택 행 높이보다 작습니다.')
   }
 
   const draft = draftTable(context)
+  const targetAfter = trackAnchor(sourcePackage, sectionPath, context, draft, target)
   setTableRows(draft, context, rows.length - 1, tableHeight(context) - selectedRowHeight)
   shiftRowAddresses(draft, rows, selectedRowIndex, -1)
   removeNode(draft.tree, draft.map(row))
+  const targetTextNodeId = targetAfter()
   return {
     command: fragmentCommand(sectionPath, normalized.start.textNodeId, draft, targetTextNodeId),
     selectionAfter: caret(sectionPath, targetTextNodeId)
@@ -1387,7 +1484,8 @@ function planMergedLine(
   selection: EditorSelection,
   locatorTextNodeId: string,
   context: TableContext,
-  action: MergedLineAction
+  action: MergedLineAction,
+  endContext: TableContext = context
 ): { command: PatchTableFragmentCommand; selectionAfter: EditorSelection } {
   const { tree } = context
   const { sectionPath } = selection
@@ -1407,7 +1505,21 @@ function planMergedLine(
   const size = draft.map(grid.size)
   const draftRows = rows.map((row) => draft.map(row))
   const draftCells = new Map(slots.map((slot) => [slot, draft.map(slot.cell)] as const))
-  const draftCaret = draft.map(context.text)
+  // 넣기는 선택 caret을, 지우기는 지운 행 자리(없으면 위) 행·선택 열(지운 열 자리, 없으면 왼쪽)을 덮는 셀의 첫 caret을 따라간다.
+  // 작업용 tree를 고치기 전에 정한다(지우기 뒤 셀은 모두 원래 셀이다).
+  const tracked = action.startsWith('insert') ? trackSelection(sourcePackage, selection, context, endContext, draft) : undefined
+  const targetAfter = tracked ? undefined : (() => {
+    const targetRow = Math.min(selected.row, layout.rowCount - 1)
+    const targetColumn = Math.min(selected.column, layout.columnCount - 1)
+    const covering = layout.cells.find((cell) =>
+      cell.row <= targetRow && targetRow < cell.row + cell.rowSpan && cell.column <= targetColumn && targetColumn < cell.column + cell.columnSpan)
+    const rowLine = layout.cells.filter((cell) => cell.row === targetRow).sort((left, right) => left.column - right.column)
+    const target = [covering, ...rowLine, ...layout.cells]
+      .map((cell) => cell?.slot && firstCaret(sourcePackage, sectionPath, cell.slot.cell))
+      .find((candidate) => candidate !== undefined)
+    if (!target) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
+    return trackAnchor(sourcePackage, sectionPath, context, draft, target)
+  })()
   const paragraphId = nextParagraphId(tree, STRUCTURE_PARAGRAPH_ID_MESSAGE)
   const nodes = new Map<LineCell, SourceElement>()
   for (const cell of layout.cells) {
@@ -1459,26 +1571,14 @@ function planMergedLine(
     else spliceSourceChildren(draft.tree, root, root.children.indexOf(finalRows[1]), 0, [finalRows[row]])
   })
 
-  // 표 안 `hp:t` 순번 = 표 앞 `hp:t` 수 + 작업용 표 안 순서.
-  const base = ordinalOf(sourcePackage, sectionPath, findFirstSourceElement(context.table, 'hp:t')!)
-  const texts = findDescendantSourceElements(root, 'hp:t')
-  if (action.startsWith('insert')) {
-    const delta = texts.indexOf(draftCaret) - (ordinalOf(sourcePackage, sectionPath, context.text) - base)
-    const shift = (id: string): string => shiftTextNodeId(sectionPath, id, delta)
+  if (tracked) {
+    const after = tracked()
     return {
-      command: fragmentCommand(sectionPath, locatorTextNodeId, draft, shift(locatorTextNodeId)),
-      selectionAfter: { ...selection, anchorTextNodeId: shift(selection.anchorTextNodeId), focusTextNodeId: shift(selection.focusTextNodeId) }
+      command: fragmentCommand(sectionPath, locatorTextNodeId, draft, after.locator),
+      selectionAfter: after.selection
     }
   }
-  // 지운 뒤 caret: 지운 행 자리(없으면 위) 행·선택 열(지운 열 자리, 없으면 왼쪽)을 덮는 셀의 첫 글자.
-  const targetRow = Math.min(selected.row, layout.rowCount - 1)
-  const targetColumn = Math.min(selected.column, layout.columnCount - 1)
-  const covering = layout.cells.find((cell) =>
-    cell.row <= targetRow && targetRow < cell.row + cell.rowSpan && cell.column <= targetColumn && targetColumn < cell.column + cell.columnSpan)
-  const candidates = [covering && nodes.get(covering), ...rowCells[targetRow], ...layout.cells.map((cell) => nodes.get(cell))]
-  const targetText = candidates.map((node) => node && findFirstSourceElement(node, 'hp:t')).find((text) => text !== undefined)
-  if (!targetText || texts.indexOf(targetText) < 0) throw new HwpxEditConflictError('삭제 뒤 selection을 옮길 표 셀을 찾을 수 없습니다.')
-  const targetTextNodeId = textNodeId(sectionPath, base + texts.indexOf(targetText))
+  const targetTextNodeId = targetAfter!()
   return {
     command: fragmentCommand(sectionPath, locatorTextNodeId, draft, targetTextNodeId),
     selectionAfter: caret(sectionPath, targetTextNodeId)
@@ -1491,7 +1591,7 @@ export function planInsertTableRowBefore(sourcePackage: HwpxSourcePackage, selec
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '행 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-before')
+  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-row-before', endContext)
 }
 
 /** 선택 셀 왼쪽 선에 열을 넣는다(한/글 `TableInsertLeftColumn`). 병합 여부와 상관없이 일반 병합 경로를 쓴다. */
@@ -1500,7 +1600,7 @@ export function planInsertTableColumnBefore(sourcePackage: HwpxSourcePackage, se
   const context = locateTable(sourcePackage, selection.sectionPath, normalized.start.textNodeId)
   const endContext = locateTable(sourcePackage, selection.sectionPath, normalized.end.textNodeId)
   assertSameCell(context, endContext, '열 추가는 하나의 표 셀에서만 실행할 수 있습니다.')
-  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-before')
+  return planMergedLine(sourcePackage, selection, normalized.start.textNodeId, context, 'insert-column-before', endContext)
 }
 
 // ---------------------------------------------------------------------------
