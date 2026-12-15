@@ -270,7 +270,8 @@ export function paragraphSplitAnalysis<N>(paragraph: N, access: ParagraphStructu
     if (sequence[index].kind === 'stay-left') stayLeftAfter = true
   }
   result.stayLeft = stayLeftAfter
-  result.empty = sequence.length === 0
+  // 글자 없는 `<hp:t/>`·`<hp:t></hp:t>`만 든 문단도 빈 문단이다(한/글이 이런 문단을 자주 저장한다).
+  result.empty = sequence.every((entry) => entry.kind === 'text' && access.children(entry.node).length === 0)
   sequence.forEach((entry, index) => {
     if (entry.kind !== 'text') return
     const inField = depthBefore[index] !== 0 || minimumAfter[index] < depthBefore[index]

@@ -443,8 +443,10 @@ function viewerMergeSide(
   })
   if (textOnly && !texts) return blocked(block ?? 'PARAGRAPH_HAS_OBJECT')
   if (!paragraph.structureBlock) {
+    // 글자 없는 `hp:t`만 든 문단은 빈 문단이다(쪽·단 나누기가 걸렸으면 지우지 않고 전처럼 합친다). 편집 코어 `sourceMergeSide`와 같다.
+    const removable = Boolean(texts) && texts!.every((text) => text.text === '') && !paragraph.pageBreak && !paragraph.columnBreak
     return texts
-      ? { ok: true, removable: false, stayLeft: false, table: false, startText: true, endText: true, startCaret: true, endCaret: true, locator }
+      ? { ok: true, removable, stayLeft: false, table: false, startText: true, endText: true, startCaret: true, endCaret: true, locator }
       : blocked(block ?? 'PARAGRAPH_HAS_OBJECT')
   }
   const split = paragraph.structureSplit

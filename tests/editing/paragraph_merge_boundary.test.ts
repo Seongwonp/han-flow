@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, rmSync } from 'fs'
+import AdmZip from 'adm-zip'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { editingCapabilities, listEditingAnchorContexts } from '../../src/core/editing/editing_capability'
@@ -105,6 +106,32 @@ describe('빈 문단·개체 문단 경계 병합', () => {
     const fromNext = merge(caret(textId(T.b)), 'previous')
     expect(fromNext.merged).toBe(withoutEmpty)
     expect(fromNext.selectionAfter).toEqual(caret(textId(T.b)))
+  })
+
+  test('글자 없는 hp:t만 든 문단도 빈 문단으로 지우고 이웃 문단(번호 문단 모양 포함)은 bytes 그대로 둔다', async () => {
+    // 한/글은 빈 문단을 `<hp:t></hp:t>` 하나로 자주 저장한다. 합치면 뒤 문단이 앞 빈 문단 모양을 받아 번호가 사라진다(2026-12-15 한/글 확인).
+    const bSource = paragraphSource(original, T.b)
+    const emptyText = bSource.replace(/<hp:run[\s\S]*<\/hp:p>$/, '<hp:run charPrIDRef="0"><hp:t></hp:t></hp:run></hp:p>')
+    const xml = original.replace(bSource, `${emptyText}${bSource}`)
+    const zip = new AdmZip(readFileSync(createParagraphMergeHwpx(directory)))
+    zip.updateFile(sectionPath, Buffer.from(xml, 'utf8'))
+    const path = join(directory, 'empty-text.hwpx')
+    writeFileSync(path, zip.toBuffer())
+    const saved = { source, original }
+    source = await HwpxSourcePackage.open(path)
+    original = source.readEntry(sectionPath).toString('utf8')
+    try {
+      const bId = textId(T.b)
+      const emptyId = bId.replace(/(\d+)$/, (n) => String(Number(n) - 1))
+      const del = merge(caret(emptyId), 'next')
+      expect(del.merged).toBe(original.replace(emptyText, ''))
+      expect(del.selectionAfter).toEqual(caret(emptyId, 0))
+      const backspace = merge(caret(bId), 'previous')
+      expect(backspace.merged).toBe(original.replace(emptyText, ''))
+      expect(backspace.selectionAfter).toEqual(caret(emptyId, 0))
+    } finally {
+      ;({ source, original } = saved)
+    }
   })
 
   test('표 셀 안 빈 문단도 지우고, 쪽 나누기가 걸린 빈 문단은 거부한다', () => {

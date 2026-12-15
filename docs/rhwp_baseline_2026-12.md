@@ -40,6 +40,9 @@ npm run benchmark:edit-latency                                     # 입력 지�
 남은 거부: 개체 문단 모양 `PARAGRAPH_HAS_OBJECT` 167, 표 문단 글자·문단 모양 `TABLE_PARAGRAPH` 145+122, 각주 위치 64,
 `NO_TEXT_NODE` 60, `NO_TEXT_OBJECT` 55, 표 구조는 머리말·꼬리말 안 6과 셀에 안쪽 표만 든 바깥 틀 표 1.
 
+2단계 한/글 확인(2026-12-15, `corpus:stage2-hancom -- --hancom`, 시나리오 T1–T5·O1·O2·M1·M2): Han-Flow 다시 열기 84/84, 한/글 통과 81/84.
+실패 셋은 빈 `hp:t` 문단 지우기의 번호 문단 모양 손실(고침, 다시 돌려 통과), 개체 문단 합치기 뒤 쪽 +1 하나, 한/글이 못 여는 합성 시작 파일 하나.
+
 ## 묶음 B — 같은 편집을 rhwp와 Han-Flow에 시킨 결과
 
 - 시작 파일: `.hwp`를 **한/글 2022가 HWPX로 다른 이름 저장한 파일**(공정한 시작점). rhwp 변환본에서 시작하면 rhwp가 자기 직렬화 결과를

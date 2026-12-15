@@ -91,8 +91,10 @@ Windows·macOS용 HWP/HWPX 데스크톱 뷰어 + **제한적 HWPX 편집기**(El
     셀에 안쪽 표만 든 바깥 틀 표 1은 남음([알려진 제한](known_limitations.md)).
   - `c12d399` 2단계 한/글 확인 스크립트에 O2·M1·M2·T5 시나리오. Han-Flow 쪽 다시 열기 84/84.
 - 로컬 verify:matrix(Windows) 세 변경 모두 통과, 전체 jest 1713 통과. CI: `3c0784c`·`2f77bc8` Linux·Windows 초록.
-- **남은 일**: 새 시나리오를 넣은 한/글 확인(`npm run corpus:stage2-hancom -- --out tests/fixtures/private/real/stage2_hancom_c5 --hancom`,
-  소유자가 "모두 허용"). 그다음 [다음 작업](next_steps.md) 0절의 남은 것(AI).
+- **한/글 확인 했다**(오전): 한/글 통과 81/84. 빈 `hp:t` 하나만 든 문단 지우기가 합치기로 처리돼 뒤 번호 문단 모양이 사라지는 버그를
+  찾아 고쳤다(편집 코어·capability 두 빠른 경로 모두, 지운 뒤 `#hp:t:N` caret 당김). 고친 뒤 그 문서 한/글 통과. 남은 실패는 개체 문단
+  합치기 뒤 쪽 +1 하나와 한/글이 못 여는 합성 시작 파일 하나. 로그는 작업 로그 폴더 `hancom_1215*.log`.
+- **남은 일**: [다음 작업](next_steps.md) 0절의 남은 것(AI).
 - 데스크탑의 비공개 corpus는 2026-12-12에 임시 worktree junction을 지우다 비워졌고, 2026-12-14 노트북에서 받은 압축으로 되살렸다.
   임시 폴더를 지우기 전에는 junction·symlink를 먼저 확인한다.
 

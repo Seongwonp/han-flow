@@ -525,8 +525,10 @@ function sourceMergeSide(
   }
   if (isSimpleParagraph(tree, paragraph)) {
     const texts = ownTextNodes(paragraph)
+    // 글자 없는 `hp:t`만 든 문단은 빈 문단이다(쪽·단 나누기가 걸렸으면 지우지 않고 전처럼 합친다). capability `viewerMergeSide`와 같다.
+    const removable = paragraphMergeShape(paragraphSplitAnalysis<SourceNode>(paragraph, access)).removable === true
     return {
-      paragraph, ok: true, removable: false, stayLeft: false, table: false, startText: true, endText: true,
+      paragraph, ok: true, removable, stayLeft: false, table: false, startText: true, endText: true,
       locator: locatorId !== undefined, ...(locatorId !== undefined ? { locatorId } : {}),
       ...edges(textId(texts[0]), textId(texts[texts.length - 1]))
     }
@@ -564,12 +566,17 @@ function hasRunObject(paragraph: SourceElement): boolean {
     run.children.some((child) => child.kind === 'element' && SPLIT_MOVABLE_OBJECTS.has(child.name)))
 }
 
-/** 합성 caret anchor id의 문단 순서 번호를 `delta`만큼 옮긴다(앞 빈 문단을 지운 뒤). `hp:t` anchor는 그대로다. */
-function shiftSyntheticCaret(textNodeId: string, delta: number): string {
+/**
+ * 앞 빈 문단을 지운 뒤 caret anchor id를 옮긴다. 합성 caret은 문단 순서 번호를 `delta`만큼, `hp:t` anchor(`#hp:t:N`)는 지운 문단에
+ * 있던 글자 없는 `hp:t` 수(`textDelta`)만큼 당긴다.
+ */
+function shiftSyntheticCaret(textNodeId: string, delta: number, textDelta = 0): string {
   const empty = parseEmptyParagraphAnchorId(textNodeId)
   if (empty) return emptyParagraphAnchorId(empty.sectionPath, empty.paragraphOrdinal + delta)
   const beside = parseBesideCaretAnchorId(textNodeId)
   if (beside) return besideCaretAnchorId(beside.sectionPath, beside.paragraphOrdinal + delta, beside.side, beside.kind)
+  const text = /^(.*#hp:t:)(\d+)$/.exec(textNodeId)
+  if (text && textDelta) return `${text[1]}${Number(text[2]) - textDelta}`
   return textNodeId
 }
 
@@ -639,9 +646,10 @@ export function planMergeParagraph(
   if (decision.kind === 'remove-first') {
     // 앞 빈 문단을 지운다. 그 뒤 문단의 합성 caret 순서 번호는 하나 줄고(빈 문단에는 안쪽 문단이 없다), `hp:t` anchor는 그대로다.
     replacementFragment = serializeSourceNode(tree, second.paragraph)
+    const removedTexts = ownTextNodes(first.paragraph).length
     selectionAfter = direction === 'previous'
-      ? caretAt(shiftSyntheticCaret(caretId, -1), 0)
-      : caretAt(shiftSyntheticCaret(second.startCaretId!, -1), 0)
+      ? caretAt(shiftSyntheticCaret(caretId, -1, removedTexts), 0)
+      : caretAt(shiftSyntheticCaret(second.startCaretId!, -1, removedTexts), 0)
   } else if (decision.kind === 'remove-second') {
     replacementFragment = serializeSourceNode(tree, first.paragraph)
     selectionAfter = direction === 'previous' ? caretAt(first.endCaretId!, first.endOffset) : { ...selection }
